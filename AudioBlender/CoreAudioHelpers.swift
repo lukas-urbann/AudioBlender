@@ -43,7 +43,11 @@ extension AudioObjectID {
         var address = AudioObjectID.address(selector)
         var size = UInt32(MemoryLayout<T>.size)
         var value = defaultValue
-        try check(AudioObjectGetPropertyData(self, &address, 0, nil, &size, &value), "Čtení vlastnosti \(selector)")
+        // Explicitní ukazatel na bajty proměnné (místo &value), aby kompilátor nevaroval.
+        let status = withUnsafeMutableBytes(of: &value) { bytes in
+            AudioObjectGetPropertyData(self, &address, 0, nil, &size, bytes.baseAddress!)
+        }
+        try check(status, "Čtení vlastnosti \(selector)")
         return value
     }
 

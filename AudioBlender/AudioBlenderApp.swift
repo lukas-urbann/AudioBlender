@@ -2,18 +2,15 @@ import SwiftUI
 
 /// Vstupní bod aplikace (obdoba `Main` / první scény v Unity).
 ///
-/// `MenuBarExtra` = ikona v pravém horním panelu (menu bar). Styl `.window`
-/// znamená, že po kliknutí se otevře malé okno s naším SwiftUI obsahem.
+/// Ikonu v menu baru spravuje `AppDelegate` přes AppKit (`NSStatusItem`),
+/// protože SwiftUI `MenuBarExtra` neumí rozlišit levé a pravé kliknutí.
 /// Aplikace nemá ikonu v Docku, protože v Info.plist je `LSUIElement = YES`.
 @main
 struct AudioBlenderApp: App {
-    @StateObject private var model = MixerModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra("AudioBlender", systemImage: "slider.vertical.3") {
-            MixerView()
-                .environmentObject(model)
-        }
-        .menuBarExtraStyle(.window)
+        // SwiftUI vyžaduje aspoň jednu scénu; žádné okno se ale neotevře.
+        Settings { EmptyView() }
     }
 }

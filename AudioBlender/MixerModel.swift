@@ -191,8 +191,8 @@ final class MixerModel: ObservableObject {
     private func reconcileTaps() {
         var wanted: [String: (objects: [AudioObjectID], gain: Float)] = [:]
         for (id, app) in allGroups {
-            let gain: Float = muted.contains(id) ? 0 : volume(for: id)
-            if gain < 0.999 { wanted[id] = (app.processObjectIDs, gain) }
+            let slider = muted.contains(id) ? 0 : volume(for: id)
+            if slider < 0.999 { wanted[id] = (app.processObjectIDs, MixerModel.gain(forSlider: slider)) }
         }
 
         // Zrušit tapy, které už nejsou potřeba.
@@ -225,6 +225,19 @@ final class MixerModel: ObservableObject {
                 report(error)
             }
         }
+    }
+
+    /// Rozsah slideru v decibelech: 100 % = 0 dB, 1 % ≈ -50 dB, 0 % = úplné ticho.
+    static let dynamicRangeDB: Float = 50
+
+    /// Logaritmický (decibelový) převod polohy slideru na zesílení.
+    /// Ucho vnímá hlasitost logaritmicky, takže lineární slider by byl
+    /// "hluchý" v horní polovině a všechno by se dělo až u nuly.
+    /// Příklad: 75 % ≈ -12,5 dB (0,24×), 50 % = -25 dB (0,056×), 25 % ≈ -37,5 dB (0,013×).
+    static func gain(forSlider slider: Float) -> Float {
+        guard slider > 0 else { return 0 }
+        let decibels = (min(slider, 1) - 1) * dynamicRangeDB
+        return powf(10, decibels / 20)
     }
 
     private func stopAllTaps() {
