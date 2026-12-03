@@ -5,8 +5,8 @@ enum MixerLayout {
     static let width: CGFloat = 320
     static let padding: CGFloat = 14
     static let spacing: CGFloat = 10
-    static let rowHeight: CGFloat = 44
-    static let appIcon: CGFloat = 28
+    static let rowHeight: CGFloat = 48
+    static let appIcon: CGFloat = 36
     static let iconBox: CGFloat = 22
     static let percentWidth: CGFloat = 44
 }
