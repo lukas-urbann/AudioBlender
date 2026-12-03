@@ -74,12 +74,12 @@ final class ProcessTap {
     private var tapUUID = UUID()
 
     private func createTap() throws {
-        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs.map { NSNumber(value: $0) })
+        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         tapUUID = UUID()
         description.uuid = tapUUID
         description.name = "AudioBlender tap"
         description.isPrivate = true                 // tap vidí jen naše aplikace
-        description.muteBehavior = .mutedWhenTapped  // původní zvuk aplikace se ztlumí, dokud tap čteme
+        description.muteBehavior = CATapMuteBehavior.mutedWhenTapped  // původní zvuk aplikace se ztlumí, dokud tap čteme
 
         var newTapID = AudioObjectID.unknown
         // Tady macOS při prvním spuštění zobrazí dotaz na oprávnění "nahrávání zvuku".
