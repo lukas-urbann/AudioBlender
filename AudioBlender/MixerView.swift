@@ -1,11 +1,22 @@
 import SwiftUI
 
+/// Pevné rozměry okna, aby se při změně hlasitosti nic neposouvalo.
+enum MixerLayout {
+    static let width: CGFloat = 320
+    static let padding: CGFloat = 14
+    static let spacing: CGFloat = 10
+    static let rowHeight: CGFloat = 44
+    static let appIcon: CGFloat = 28
+    static let iconBox: CGFloat = 22
+    static let percentWidth: CGFloat = 44
+}
+
 /// Okno, které se otevře po kliknutí na ikonu v menu baru.
 struct MixerView: View {
     @EnvironmentObject private var model: MixerModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: MixerLayout.spacing) {
             HStack {
                 Text("AudioBlender")
                     .font(.headline)
@@ -49,8 +60,9 @@ struct MixerView: View {
                 }
             }
         }
-        .padding(14)
-        .frame(width: 320)
+        .padding(MixerLayout.padding)
+        .frame(width: MixerLayout.width, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -70,7 +82,7 @@ struct AppVolumeRow: View {
         let isMuted = model.isMuted(app.id)
         let percent = Int((model.volume(for: app.id) * 100).rounded())
 
-        HStack(spacing: 10) {
+        HStack(spacing: MixerLayout.spacing) {
             Group {
                 if let icon = app.icon {
                     Image(nsImage: icon).resizable()
@@ -78,7 +90,7 @@ struct AppVolumeRow: View {
                     Image(systemName: "app.dashed").resizable()
                 }
             }
-            .frame(width: 28, height: 28)
+            .frame(width: MixerLayout.appIcon, height: MixerLayout.appIcon)
             .opacity(app.isPlaying ? 1 : 0.5)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -90,9 +102,14 @@ struct AppVolumeRow: View {
                     Button {
                         model.toggleMute(app.id)
                     } label: {
+                        // Varianty ikony (1–3 vlny, přeškrtnutí) mají různou šířku.
+                        // Pevný rámeček zarovnaný doleva = reproduktor stojí na místě,
+                        // vlny se jen dokreslují doprava a slider se neposouvá.
                         Image(systemName: isMuted ? "speaker.slash.fill" : speakerSymbol(percent))
-                            .frame(width: 18)
+                            .font(.system(size: 13, weight: .regular))
                             .foregroundStyle(isMuted ? Color.red : Color.primary)
+                            .frame(width: MixerLayout.iconBox, height: MixerLayout.iconBox, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help(isMuted ? "Zapnout zvuk" : "Ztlumit")
@@ -104,10 +121,13 @@ struct AppVolumeRow: View {
                     Text("\(percent) %")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .frame(width: 40, alignment: .trailing)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(width: MixerLayout.percentWidth, alignment: .trailing)
                 }
             }
         }
+        .frame(height: MixerLayout.rowHeight)
     }
 
     private func speakerSymbol(_ percent: Int) -> String {
