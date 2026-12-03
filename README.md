@@ -3,6 +3,8 @@
 Mixer hlasitosti jednotlivých aplikací pro macOS, podobný tomu ve Windows.
 Sedí v menu baru (pravý horní panel). Po kliknutí ukáže **jen aplikace, které
 právě hrají zvuk**, a každá má vlastní slider hlasitosti a tlačítko ztlumení.
+Pravé kliknutí na ikonu otevře menu: **Vrátit všem 100 %**, **Spouštět po
+přihlášení** a **Ukončit AudioBlender**.
 
 - Cílový systém: **macOS 27 „Golden Gate“** (funguje od macOS 14.2 Sonoma výš)
 - Jazyk: Swift 5 + SwiftUI (`MenuBarExtra`)
@@ -35,6 +37,9 @@ Postup v kódu (`ProcessTap.swift`):
 2. Vytvoří se soukromé **agregátní zařízení**: tap jako vstup + tvoje aktuální
    výstupní zařízení jako výstup.
 3. V real-time callbacku se vzorky vynásobí hlasitostí a pošlou na výstup.
+   Slider je **logaritmický** (v decibelech, rozsah 50 dB): 100 % = 0 dB,
+   75 % ≈ −12,5 dB, 50 % = −25 dB, 0 % = ticho. Odpovídá to tomu, jak ucho
+   vnímá hlasitost. Rozsah se mění v `MixerModel.dynamicRangeDB`.
 4. Když vrátíš slider na 100 %, tap se zruší a aplikace hraje zase napřímo.
    Aplikace na 100 % tedy AudioBlender vůbec neovlivňuje.
 
@@ -131,7 +136,7 @@ Text dotazu je v `Config/Info.plist` (`NSAudioCaptureUsageDescription`).
 4. Klikni na reproduktor → ztlumení / zrušení ztlumení.
 5. Zastav přehrávání → po ~4 s aplikace ze seznamu zmizí.
 6. Přepni výstup (Ovládací centrum → Zvuk → např. AirPods) → hlasitosti platí dál.
-7. Ukonči AudioBlender (tlačítko dole nebo Cmd+Q v okně) → všechny aplikace hrají
+7. Ukonči AudioBlender (pravé kliknutí na ikonu → Ukončit) → všechny aplikace hrají
    zase normálně.
 
 Logy: v Xcode dole konzole, nebo aplikace **Console** → filtr `AudioBlender`.
@@ -143,7 +148,7 @@ Logy: v Xcode dole konzole, nebo aplikace **Console** → filtr `AudioBlender`.
    (Rychlejší alternativa: **Product → Show Build Folder in Finder** →
    `Products/Debug/AudioBlender.app`.)
 3. Přetáhni `AudioBlender.app` do složky **Aplikace** a spusť ho odtud.
-4. V menu AudioBlenderu zaškrtni **Spouštět po přihlášení**.
+4. Pravé kliknutí na ikonu → zaškrtni **Spouštět po přihlášení**.
 
 Po přesunu do Aplikací se může znovu objevit dotaz na oprávnění – povol ho.
 
@@ -168,7 +173,8 @@ Po přesunu do Aplikací se může znovu objevit dotaz na oprávnění – povol
 AudioBlender/
 ├── AudioBlender.xcodeproj      projekt pro Xcode
 ├── AudioBlender/               zdrojáky (Xcode je bere automaticky celou složku)
-│   ├── AudioBlenderApp.swift   vstupní bod, ikona v menu baru
+│   ├── AudioBlenderApp.swift   vstupní bod
+│   ├── AppDelegate.swift       ikona v menu baru, okno (levý klik) a menu (pravý klik)
 │   ├── MixerView.swift         UI okna (SwiftUI)
 │   ├── MixerModel.swift        kdo hraje, hlasitosti, správa tapů
 │   ├── ProcessTap.swift        tap + agregátní zařízení + real-time zpracování

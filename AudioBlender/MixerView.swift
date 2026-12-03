@@ -48,17 +48,6 @@ struct MixerView: View {
                         .buttonStyle(.link)
                 }
             }
-
-            Divider()
-
-            Toggle("Spouštět po přihlášení", isOn: $model.launchAtLogin)
-                .toggleStyle(.checkbox)
-
-            HStack {
-                Spacer()
-                Button("Ukončit AudioBlender") { NSApp.terminate(nil) }
-                    .keyboardShortcut("q")
-            }
         }
         .padding(14)
         .frame(width: 320)
