@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Text, který macOS ukáže v dotazu na oprávnění k zachytávání zvuku jiných aplikací. -->
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>AudioBlender potřebuje přístup ke zvuku ostatních aplikací, aby jim mohl měnit hlasitost. Zvuk se nikam neukládá ani neodesílá.</string>
+	<!-- Aplikace jen v menu baru, bez ikony v Docku. -->
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>

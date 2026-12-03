@@ -1,0 +1,27 @@
+# Záložní varianta: pokud by se AudioBlender.xcodeproj neotevřel,
+# nainstaluj XcodeGen (brew install xcodegen) a spusť `xcodegen` v této složce.
+name: AudioBlender
+options:
+  deploymentTarget:
+    macOS: "14.2"
+targets:
+  AudioBlender:
+    type: application
+    platform: macOS
+    sources:
+      - AudioBlender
+    info:
+      path: Config/Info.plist
+      properties:
+        LSUIElement: true
+        NSAudioCaptureUsageDescription: AudioBlender potřebuje přístup ke zvuku ostatních aplikací, aby jim mohl měnit hlasitost. Zvuk se nikam neukládá ani neodesílá.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cz.audioblender.AudioBlender
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_APP_SANDBOX: NO
+        ENABLE_HARDENED_RUNTIME: NO
