@@ -1,0 +1,198 @@
+# AudioBlender
+
+A per-app volume mixer for macOS, similar to the one in Windows.
+It lives in the menu bar (top right). Left click shows **only the apps that are
+playing audio right now**, each with its own volume slider and mute button.
+Right click opens a menu with **Reset All to 100 %**, **Launch at Login**
+and **Quit AudioBlender**.
+
+- Target system: **macOS 27 "Golden Gate"** (works on macOS 14.2 Sonoma and later)
+- Language: Swift 5, SwiftUI for the popup, AppKit (`NSStatusItem`) for the menu bar icon
+- No driver or kernel extension, nothing is installed into the system
+
+---
+
+## 1. How it works (and why this way)
+
+macOS has no public API like "set the volume of app X". There are two ways
+around it:
+
+| | **Core Audio process taps** (used here) | **Virtual audio driver** (BackgroundMusic, eqMac) |
+|---|---|---|
+| Available since | macOS 14.2 | any version |
+| Installation | just the app | app + driver in `/Library/Audio/Plug-Ins/HAL`, admin password, `coreaudiod` restart |
+| Output device | stays yours (speakers, AirPods) | the system switches to a virtual device that forwards audio |
+| Permissions | allow "System Audio Recording" once | no TCC prompt, but a driver install |
+| If the app crashes | macOS restores the audio by itself | the driver stays the default output and audio "disappears" |
+| Code complexity | a few hundred lines of Swift | C++ driver + IPC |
+
+**Process taps** are Apple's modern, official approach. They need no driver and
+are fully supported on Golden Gate, which is why AudioBlender uses them.
+
+What the code does (`ProcessTap.swift` and `TapRenderer.swift`):
+
+1. When you lower an app's volume, AudioBlender creates a **tap** for it with
+   `muteBehavior = .mutedWhenTapped`. macOS stops sending that app's audio to
+   the speakers and hands it to AudioBlender instead.
+2. A private **aggregate device** is created: the tap as input and your current
+   output device as output.
+3. A real-time callback multiplies the samples by the volume and sends them to
+   the output. The slider is **logarithmic** (decibels, 50 dB range):
+   100 % = 0 dB, 75 % ≈ −12.5 dB, 50 % = −25 dB, 0 % = silence. This matches
+   how the ear perceives loudness. The range lives in
+   `VolumeCurve.dynamicRangeDecibels`.
+4. When you move the slider back to 100 %, the tap is removed and the app plays
+   directly again. Apps at 100 % are not touched by AudioBlender at all.
+
+Which apps are playing is read from `kAudioHardwarePropertyProcessObjectList`
+and `kAudioProcessPropertyIsRunningOutput`. Helper processes (Safari/WebKit,
+Chrome Helper, Discord Helper...) are grouped under their main app.
+
+**Limitations:** volume can only go down (0–100 %), not be boosted. When the
+output device changes (e.g. AirPods connect), taps are rebuilt, which can cause
+a short click.
+
+---
+
+## 2. Requirements
+
+1. **A Mac with macOS 27 Golden Gate** (or 14.2+).
+2. **Xcode**, free on the App Store (about 10+ GB). Launch it once after
+   installing, accept the license and let it install its components.
+3. **An Apple ID**. A regular one is enough; the paid Developer Program
+   ($99/year) is **not** required.
+
+---
+
+## 3. Download and first run
+
+```bash
+cd ~/Developer          # or any folder
+git clone https://github.com/lukas-urbann/AudioBlender.git
+cd AudioBlender
+open AudioBlender.xcodeproj
+```
+
+In Xcode:
+
+1. At the top center, check that the **AudioBlender** scheme and the
+   **My Mac** destination are selected.
+2. Press **Cmd+R** (Product → Run).
+3. The app has no Dock icon. Look for the **three sliders** icon in the menu bar.
+
+If the project does not open (Xcode older than 16), see [Troubleshooting](#7-troubleshooting).
+
+---
+
+## 4. Code signing
+
+Every macOS app must be signed. The project uses **"Sign to Run Locally"**
+(ad-hoc signing), so it builds right away without an account.
+
+**Switching to your Personal Team is recommended**, otherwise macOS may ask
+for the audio permission again after every build (the ad-hoc signature changes
+with each build, so macOS no longer recognizes the app):
+
+1. Xcode → **Settings… (Cmd+,)** → **Accounts** → **+** → **Apple ID** → sign in.
+2. In the left sidebar click the blue **AudioBlender** project icon → target
+   **AudioBlender** → **Signing & Capabilities** tab.
+3. Check **Automatically manage signing**.
+4. **Team:** choose `Your Name (Personal Team)`.
+5. **Bundle Identifier:** change it to something of your own, e.g.
+   `com.yourname.AudioBlender` (it must be unique).
+
+App Sandbox and Hardened Runtime are disabled; they are not needed for an app
+you run yourself.
+
+---
+
+## 5. Permission: system audio recording
+
+A process tap technically "records" another app's audio, so macOS asks for
+permission.
+
+1. Play something (YouTube, Spotify), open AudioBlender and move a slider
+   below 100 %.
+2. macOS asks whether AudioBlender may access audio → **Allow**.
+3. If you denied it or the prompt did not appear:
+   **System Settings → Privacy & Security → Screen & System Audio Recording**
+   → **System Audio Recording Only** → enable **AudioBlender**.
+   Then quit and relaunch AudioBlender.
+
+> **Important:** without the permission macOS feeds silence into the tap, so
+> any app you lowered goes **completely silent**. Fix: grant the permission,
+> click ↺ in AudioBlender (resets everything to 100 %), or quit AudioBlender.
+> Audio always comes back.
+
+The prompt text is in `Config/Info.plist` (`NSAudioCaptureUsageDescription`).
+
+---
+
+## 6. Testing
+
+1. Play music in Spotify/Music and a video in Safari or Chrome.
+2. Click the AudioBlender icon. Only those apps should be listed.
+3. Move one slider. Only that app's volume changes.
+4. Click the speaker icon to mute or unmute.
+5. Stop playback. After about 4 seconds the app disappears from the list.
+6. Switch output (Control Center → Sound → e.g. AirPods). Volumes still apply.
+7. Quit AudioBlender (right click the icon → Quit AudioBlender). All apps play
+   normally again.
+
+Logs: the Xcode console, or the **Console** app filtered by `AudioBlender`.
+
+### Installing permanently
+
+1. In Xcode: **Product → Archive**. The Organizer window opens when it is done.
+2. **Distribute App → Custom → Copy App** → save.
+   (Quicker alternative: **Product → Show Build Folder in Finder** →
+   `Products/Debug/AudioBlender.app`.)
+3. Drag `AudioBlender.app` into **Applications** and launch it from there.
+4. Right click the icon → check **Launch at Login**.
+
+After moving the app to Applications, the permission prompt may appear again.
+Allow it.
+
+---
+
+## 7. Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| The project does not open / "damaged project" | You need Xcode 16+. Or run `brew install xcodegen` and then `xcodegen` in the repo root to generate a new `.xcodeproj` from `project.yml`. |
+| "Signing for AudioBlender requires a development team" | See section 4: choose your Personal Team, or keep Manual + "Sign to Run Locally". |
+| The menu bar icon is not visible | The menu bar may be full (especially on a MacBook with a notch). Close other menu bar apps or Cmd-drag icons to rearrange them. |
+| An app goes completely silent after moving its slider | The permission is missing, see section 5. |
+| The app icon stays blank | macOS caches icons. Clean Build Folder (Shift+Cmd+K), delete `~/Library/Developer/Xcode/DerivedData/AudioBlender-*`, run `killall Dock; killall Finder`, rebuild. |
+| An app is missing from the list | It has to actually be playing. Some apps (games, DAWs) send audio straight to a specific device; they show up, but behavior may differ. |
+| A red `OSStatus ...` error in the popup | The code identifies the cause; search for it or open an issue. |
+
+---
+
+## 8. Project structure
+
+```
+AudioBlender/
+├── AudioBlender.xcodeproj      Xcode project
+├── AudioBlender/               sources (Xcode includes the whole folder automatically)
+│   ├── AudioBlenderApp.swift   entry point
+│   ├── AppDelegate.swift       menu bar icon, popup (left click) and menu (right click)
+│   ├── MixerView.swift         popup UI (SwiftUI), fixed sizes in MixerLayout
+│   ├── MixerModel.swift        who is playing, volumes, tap management
+│   ├── MixerSettings.swift     saves volumes between launches
+│   ├── VolumeCurve.swift       logarithmic slider-to-gain conversion
+│   ├── AudioAppResolver.swift  maps helper processes to their main app
+│   ├── ProcessTap.swift        tap + aggregate device
+│   ├── TapRenderer.swift       real-time audio processing
+│   ├── CoreAudioHelpers.swift  reading Core Audio properties
+│   └── Assets.xcassets         app icon
+├── Config/Info.plist           LSUIElement (no Dock icon), icon name, permission text
+├── Design/                     app icon source images
+└── project.yml                 XcodeGen fallback
+```
+
+To add a new `.swift` file, just save it in the `AudioBlender/` folder. Xcode
+adds it to the build automatically.
+
+Useful resources: [Apple – Capturing system audio with Core Audio taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps),
+[AudioCap (sample project)](https://github.com/insidegui/AudioCap).
