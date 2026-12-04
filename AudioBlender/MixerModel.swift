@@ -3,297 +3,409 @@ import Combine
 import CoreAudio
 import ServiceManagement
 
-/// Jedna aplikace v mixeru. Aplikace může mít víc audio procesů
-/// (Chrome, Safari, Discord... přehrávají zvuk přes pomocné procesy).
-struct AudioApp: Identifiable, Equatable {
-    let id: String              // bundle ID aplikace, např. "com.spotify.client"
+// One row in the mixer. An app can own several audio processes (browsers, Discord...).
+struct AudioApp: Identifiable, Equatable
+{
+    let id: String
     let name: String
     let icon: NSImage?
     let processObjectIDs: [AudioObjectID]
     let isPlaying: Bool
 
-    static func == (lhs: AudioApp, rhs: AudioApp) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.processObjectIDs == rhs.processObjectIDs && lhs.isPlaying == rhs.isPlaying
+    static func == (lhs: AudioApp, rhs: AudioApp) -> Bool
+    {
+        let sameIdentity = lhs.id == rhs.id && lhs.name == rhs.name
+        let sameState = lhs.processObjectIDs == rhs.processObjectIDs && lhs.isPlaying == rhs.isPlaying
+        return sameIdentity && sameState
     }
 }
 
-/// "Mozek" aplikace: sleduje, kdo hraje, drží hlasitosti a spravuje tapy.
-/// Vše běží na hlavním vlákně (Timer i Core Audio listenery jsou na main queue).
-final class MixerModel: ObservableObject {
-    /// Aplikace zobrazené v menu (jen ty, které hrají, nebo hrály před chvílí).
-    @Published private(set) var apps: [AudioApp] = []
-    @Published private(set) var volumes: [String: Float] = [:]
-    @Published private(set) var muted: Set<String> = []
+// Tracks which apps play audio, stores their volumes and keeps one tap per quieted app.
+// Everything runs on the main thread (timer and Core Audio listeners use the main queue).
+final class MixerModel: ObservableObject
+{
+    @Published private(set) var visibleApps: [AudioApp] = []
+    @Published private(set) var sliderValues: [String: Float] = [:]
+    @Published private(set) var mutedAppIDs: Set<String> = []
     @Published private(set) var lastError: String?
-    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
-        didSet { updateLaunchAtLogin() }
+    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
+    {
+        didSet
+        {
+            applyLaunchAtLogin()
+        }
     }
 
-    /// Jak dlouho ještě ukazovat aplikaci po tom, co přestala hrát (aby řádky neblikaly).
-    private let gracePeriod: TimeInterval = 4
-    private var lastPlayed: [String: Date] = [:]
-    private var allGroups: [String: AudioApp] = [:]
-    private var taps: [String: ProcessTap] = [:]
-    private var appCache: [pid_t: (id: String, name: String, icon: NSImage?)] = [:]
-    private var timer: Timer?
-    private let ownPID = ProcessInfo.processInfo.processIdentifier
+    private let stoppedAppVisibleSeconds: TimeInterval = 4
+    private let ownProcessID = ProcessInfo.processInfo.processIdentifier
+    private let appResolver = AudioAppResolver()
+    private let settings = MixerSettings()
 
-    private let volumesKey = "volumes"
-    private let mutedKey = "muted"
+    private var allApps: [String: AudioApp] = [:]
+    private var lastPlayedAt: [String: Date] = [:]
+    private var activeTaps: [String: ProcessTap] = [:]
+    private var refreshTimer: Timer?
 
-    init() {
-        loadSettings()
-        startObserving()
+    init()
+    {
+        sliderValues = settings.loadSliderValues()
+        mutedAppIDs = settings.loadMutedAppIDs()
+
+        startRefreshTimer()
+        listenForAudioProcessChanges()
+        listenForOutputDeviceChanges()
+        listenForAppTermination()
+
         refresh()
     }
 
-    deinit {
-        timer?.invalidate()
+    deinit
+    {
+        refreshTimer?.invalidate()
         stopAllTaps()
     }
 
-    // MARK: - Veřejné API pro UI
+    // MARK: - Actions from the UI
 
-    func volume(for appID: String) -> Float {
-        volumes[appID] ?? 1
+    func sliderValue(for appID: String) -> Float
+    {
+        return sliderValues[appID] ?? 1
     }
 
-    func isMuted(_ appID: String) -> Bool {
-        muted.contains(appID)
+    func isMuted(_ appID: String) -> Bool
+    {
+        return mutedAppIDs.contains(appID)
     }
 
-    func setVolume(_ value: Float, for appID: String) {
-        volumes[appID] = max(0, min(value, 1))
+    func setSliderValue(_ value: Float, for appID: String)
+    {
+        sliderValues[appID] = max(0, min(value, 1))
         saveSettings()
-        reconcileTaps()
+        updateTaps()
     }
 
-    func toggleMute(_ appID: String) {
-        if muted.contains(appID) { muted.remove(appID) } else { muted.insert(appID) }
+    func toggleMute(_ appID: String)
+    {
+        if mutedAppIDs.contains(appID)
+        {
+            mutedAppIDs.remove(appID)
+        }
+        else
+        {
+            mutedAppIDs.insert(appID)
+        }
+
         saveSettings()
-        reconcileTaps()
+        updateTaps()
     }
 
-    func resetAll() {
-        volumes = [:]
-        muted = []
+    func resetAllVolumes()
+    {
+        sliderValues = [:]
+        mutedAppIDs = []
         saveSettings()
-        reconcileTaps()
+        updateTaps()
     }
 
-    func openPrivacySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    // MARK: - Sledování
-
-    private func startObserving() {
-        // 1) Pravidelná kontrola, kdo hraje (levné, jednou za sekundu).
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-
-        // 2) Okamžitá reakce, když se objeví/zmizí audio proces.
-        var processListAddress = AudioObjectID.address(kAudioHardwarePropertyProcessObjectList)
-        AudioObjectAddPropertyListenerBlock(.system, &processListAddress, .main) { [weak self] _, _ in
-            self?.refresh()
-        }
-
-        // 3) Když uživatel přepne výstup (např. připojí AirPods), musíme tapy postavit znovu
-        //    nad novým zařízením.
-        var defaultOutputAddress = AudioObjectID.address(kAudioHardwarePropertyDefaultOutputDevice)
-        AudioObjectAddPropertyListenerBlock(.system, &defaultOutputAddress, .main) { [weak self] _, _ in
-            self?.stopAllTaps()
-            self?.reconcileTaps()
-        }
-
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            self?.stopAllTaps()
-        }
-    }
-
-    private func refresh() {
-        guard let objects = try? AudioObjectID.audioProcessObjects() else { return }
-
-        var processes: [String: [AudioObjectID]] = [:]
-        var playing: Set<String> = []
-        var info: [String: (name: String, icon: NSImage?)] = [:]
-        var livePIDs: Set<pid_t> = []
-
-        for object in objects {
-            guard let pid = try? object.processPID(), pid > 0, pid != ownPID else { continue }
-            livePIDs.insert(pid)
-            let app = resolveApp(pid: pid, bundleID: object.processBundleID())
-            processes[app.id, default: []].append(object)
-            info[app.id] = (app.name, app.icon)
-            if object.processIsRunningOutput() { playing.insert(app.id) }
-        }
-        appCache = appCache.filter { livePIDs.contains($0.key) }
-
-        let now = Date()
-        for id in playing { lastPlayed[id] = now }
-
-        allGroups = processes.reduce(into: [:]) { result, entry in
-            let (id, objectIDs) = entry
-            result[id] = AudioApp(id: id,
-                                  name: info[id]?.name ?? id,
-                                  icon: info[id]?.icon,
-                                  processObjectIDs: objectIDs.sorted(),
-                                  isPlaying: playing.contains(id))
-        }
-
-        let visible = allGroups.values
-            .filter { app in
-                app.isPlaying || (lastPlayed[app.id].map { now.timeIntervalSince($0) < gracePeriod } ?? false)
-            }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-
-        if visible != apps { apps = visible }
-        reconcileTaps()
-    }
-
-    /// Zjistí, ke které "opravdové" aplikaci proces patří.
-    private func resolveApp(pid: pid_t, bundleID: String?) -> (id: String, name: String, icon: NSImage?) {
-        if let cached = appCache[pid] { return cached }
-
-        var app = NSRunningApplication(processIdentifier: pid)
-
-        // Pomocné procesy (WebKit, "Chrome Helper"...) mají "zodpovědný" proces = hlavní aplikaci.
-        if let responsible = responsiblePID(for: pid), responsible != pid,
-           let parent = NSRunningApplication(processIdentifier: responsible) {
-            app = parent
-        }
-
-        // Záloha: helper "com.google.Chrome.helper" -> hlavní aplikace "com.google.Chrome".
-        if app?.activationPolicy != .regular, let helperID = app?.bundleIdentifier ?? bundleID {
-            if let parent = NSWorkspace.shared.runningApplications.first(where: { candidate in
-                guard candidate.activationPolicy == .regular, let id = candidate.bundleIdentifier else { return false }
-                return helperID.hasPrefix(id + ".")
-            }) {
-                app = parent
-            }
-        }
-
-        let id = app?.bundleIdentifier ?? bundleID ?? "pid-\(pid)"
-        let name = app?.localizedName ?? bundleID ?? "PID \(pid)"
-        let result = (id: id, name: name, icon: app?.icon)
-        appCache[pid] = result
-        return result
-    }
-
-    // MARK: - Tapy
-
-    /// Tap vytváříme jen pro aplikace, které nemají 100 % (nebo jsou ztlumené).
-    /// Aplikace na 100 % jdou přímo do reproduktorů, jako by AudioBlender neexistoval.
-    private func reconcileTaps() {
-        var wanted: [String: (objects: [AudioObjectID], gain: Float)] = [:]
-        for (id, app) in allGroups {
-            let slider = muted.contains(id) ? 0 : volume(for: id)
-            if slider < 0.999 { wanted[id] = (app.processObjectIDs, MixerModel.gain(forSlider: slider)) }
-        }
-
-        // Zrušit tapy, které už nejsou potřeba.
-        for (id, tap) in taps where wanted[id] == nil || wanted[id]?.objects != tap.processObjectIDs {
-            tap.stop()
-            taps[id] = nil
-        }
-
-        guard !wanted.isEmpty else { return }
-
-        let outputDevice: AudioDeviceID
-        do {
-            outputDevice = try AudioObjectID.defaultOutputDevice()
-        } catch {
-            report(error)
+    func openPrivacySettings()
+    {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") else
+        {
             return
         }
 
-        for (id, target) in wanted {
-            if let tap = taps[id] {
-                tap.volume = target.gain
+        NSWorkspace.shared.open(url)
+    }
+
+    // MARK: - Observing
+
+    private func startRefreshTimer()
+    {
+        let timer = Timer(timeInterval: 1, repeats: true)
+        { [weak self] _ in
+            self?.refresh()
+        }
+
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    private func listenForAudioProcessChanges()
+    {
+        var address = AudioObjectID.propertyAddress(kAudioHardwarePropertyProcessObjectList)
+        AudioObjectAddPropertyListenerBlock(.system, &address, .main)
+        { [weak self] _, _ in
+            self?.refresh()
+        }
+    }
+
+    // Taps are bound to the output device, so rebuild them when the user switches output.
+    private func listenForOutputDeviceChanges()
+    {
+        var address = AudioObjectID.propertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
+        AudioObjectAddPropertyListenerBlock(.system, &address, .main)
+        { [weak self] _, _ in
+            self?.stopAllTaps()
+            self?.updateTaps()
+        }
+    }
+
+    private func listenForAppTermination()
+    {
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        )
+        { [weak self] _ in
+            self?.stopAllTaps()
+        }
+    }
+
+    // MARK: - Refresh
+
+    private func refresh()
+    {
+        guard let processObjects = try? AudioObjectID.audioProcessObjects() else
+        {
+            return
+        }
+
+        allApps = groupProcessesByApp(processObjects)
+        rememberPlayingApps()
+
+        let newVisibleApps = findVisibleApps()
+        if newVisibleApps != visibleApps
+        {
+            visibleApps = newVisibleApps
+        }
+
+        updateTaps()
+    }
+
+    private func groupProcessesByApp(_ processObjects: [AudioObjectID]) -> [String: AudioApp]
+    {
+        var processesByApp: [String: [AudioObjectID]] = [:]
+        var resolvedApps: [String: ResolvedApp] = [:]
+        var playingAppIDs: Set<String> = []
+        var liveProcessIDs: Set<pid_t> = []
+
+        for processObject in processObjects
+        {
+            guard let processID = try? processObject.processID() else
+            {
                 continue
             }
-            let tap = ProcessTap(processObjectIDs: target.objects, volume: target.gain)
-            do {
-                try tap.start(outputDeviceID: outputDevice)
-                taps[id] = tap
-                lastError = nil
-            } catch {
-                report(error)
+
+            let isOtherProcess = processID > 0 && processID != ownProcessID
+            if !isOtherProcess
+            {
+                continue
+            }
+
+            let app = appResolver.resolve(processID: processID, bundleID: processObject.processBundleID())
+            liveProcessIDs.insert(processID)
+            resolvedApps[app.id] = app
+            processesByApp[app.id, default: []].append(processObject)
+
+            if processObject.isProcessPlayingAudio()
+            {
+                playingAppIDs.insert(app.id)
+            }
+        }
+
+        appResolver.forgetProcesses(except: liveProcessIDs)
+
+        var apps: [String: AudioApp] = [:]
+        for (appID, objectIDs) in processesByApp
+        {
+            let resolvedApp = resolvedApps[appID]
+            apps[appID] = AudioApp(
+                id: appID,
+                name: resolvedApp?.name ?? appID,
+                icon: resolvedApp?.icon,
+                processObjectIDs: objectIDs.sorted(),
+                isPlaying: playingAppIDs.contains(appID)
+            )
+        }
+        return apps
+    }
+
+    private func rememberPlayingApps()
+    {
+        let now = Date()
+        for app in allApps.values where app.isPlaying
+        {
+            lastPlayedAt[app.id] = now
+        }
+    }
+
+    // Playing apps plus apps that stopped a moment ago (so rows don't flicker).
+    private func findVisibleApps() -> [AudioApp]
+    {
+        let visible = allApps.values.filter { isRecentlyPlaying($0) }
+        let sorted = visible.sorted(by: isOrderedByName)
+        return sorted
+    }
+
+    private func isOrderedByName(_ first: AudioApp, _ second: AudioApp) -> Bool
+    {
+        let comparison = first.name.localizedCaseInsensitiveCompare(second.name)
+        return comparison == .orderedAscending
+    }
+
+    private func isRecentlyPlaying(_ app: AudioApp) -> Bool
+    {
+        if app.isPlaying
+        {
+            return true
+        }
+
+        guard let lastPlayed = lastPlayedAt[app.id] else
+        {
+            return false
+        }
+
+        let secondsSinceStop = Date().timeIntervalSince(lastPlayed)
+        return secondsSinceStop < stoppedAppVisibleSeconds
+    }
+
+    // MARK: - Taps
+
+    // Apps at 100 % get no tap and play directly, as if AudioBlender wasn't running.
+    private func updateTaps()
+    {
+        let wantedGains = findAppsNeedingTap()
+
+        removeUnneededTaps(wantedGains: wantedGains)
+        if wantedGains.isEmpty
+        {
+            return
+        }
+
+        guard let outputDevice = findOutputDevice() else
+        {
+            return
+        }
+
+        for (appID, gain) in wantedGains
+        {
+            createOrUpdateTap(appID: appID, gain: gain, outputDevice: outputDevice)
+        }
+    }
+
+    private func findAppsNeedingTap() -> [String: Float]
+    {
+        var wantedGains: [String: Float] = [:]
+
+        for appID in allApps.keys
+        {
+            let slider = isMuted(appID) ? 0 : sliderValue(for: appID)
+            if slider < 0.999
+            {
+                wantedGains[appID] = VolumeCurve.gain(forSlider: slider)
+            }
+        }
+        return wantedGains
+    }
+
+    private func removeUnneededTaps(wantedGains: [String: Float])
+    {
+        for (appID, tap) in activeTaps
+        {
+            let isStillWanted = wantedGains[appID] != nil
+            let hasSameProcesses = allApps[appID]?.processObjectIDs == tap.processObjectIDs
+
+            if !isStillWanted || !hasSameProcesses
+            {
+                tap.stop()
+                activeTaps[appID] = nil
             }
         }
     }
 
-    /// Rozsah slideru v decibelech: 100 % = 0 dB, 1 % ≈ -50 dB, 0 % = úplné ticho.
-    static let dynamicRangeDB: Float = 50
-
-    /// Logaritmický (decibelový) převod polohy slideru na zesílení.
-    /// Ucho vnímá hlasitost logaritmicky, takže lineární slider by byl
-    /// "hluchý" v horní polovině a všechno by se dělo až u nuly.
-    /// Příklad: 75 % ≈ -12,5 dB (0,24×), 50 % = -25 dB (0,056×), 25 % ≈ -37,5 dB (0,013×).
-    static func gain(forSlider slider: Float) -> Float {
-        guard slider > 0 else { return 0 }
-        let decibels = (min(slider, 1) - 1) * dynamicRangeDB
-        return powf(10, decibels / 20)
-    }
-
-    private func stopAllTaps() {
-        taps.values.forEach { $0.stop() }
-        taps.removeAll()
-    }
-
-    private func report(_ error: Error) {
-        let message = error.localizedDescription
-        if lastError != message { lastError = message }
-        NSLog("AudioBlender: %@", message)
-    }
-
-    // MARK: - Nastavení
-
-    private func loadSettings() {
-        let defaults = UserDefaults.standard
-        if let stored = defaults.dictionary(forKey: volumesKey) as? [String: Double] {
-            volumes = stored.mapValues { Float($0) }
+    private func createOrUpdateTap(appID: String, gain: Float, outputDevice: AudioDeviceID)
+    {
+        if let existingTap = activeTaps[appID]
+        {
+            existingTap.gain = gain
+            return
         }
-        muted = Set(defaults.stringArray(forKey: mutedKey) ?? [])
-    }
 
-    private func saveSettings() {
-        let defaults = UserDefaults.standard
-        defaults.set(volumes.mapValues { Double($0) }, forKey: volumesKey)
-        defaults.set(Array(muted), forKey: mutedKey)
-    }
+        guard let app = allApps[appID] else
+        {
+            return
+        }
 
-    private func updateLaunchAtLogin() {
-        do {
-            if launchAtLogin {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
+        let tap = ProcessTap(processObjectIDs: app.processObjectIDs, gain: gain)
+        do
+        {
+            try tap.start(outputDeviceID: outputDevice)
+            activeTaps[appID] = tap
+            lastError = nil
+        }
+        catch
+        {
             report(error)
         }
     }
-}
 
-// MARK: - Zodpovědný proces
+    private func findOutputDevice() -> AudioDeviceID?
+    {
+        do
+        {
+            return try AudioObjectID.defaultOutputDevice()
+        }
+        catch
+        {
+            report(error)
+            return nil
+        }
+    }
 
-/// `responsibility_get_pid_responsible_for_pid` je systémová funkce (není v hlavičkách),
-/// kterou používá i Monitor aktivity. Načítáme ji dynamicky; když chybí, použije se záloha.
-private typealias ResponsibilityFunction = @convention(c) (pid_t) -> pid_t
+    private func stopAllTaps()
+    {
+        for tap in activeTaps.values
+        {
+            tap.stop()
+        }
+        activeTaps.removeAll()
+    }
 
-private let responsibilityFunction: ResponsibilityFunction? = {
-    let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
-    guard let symbol = dlsym(rtldDefault, "responsibility_get_pid_responsible_for_pid") else { return nil }
-    return unsafeBitCast(symbol, to: ResponsibilityFunction.self)
-}()
+    // MARK: - Settings and errors
 
-private func responsiblePID(for pid: pid_t) -> pid_t? {
-    guard let function = responsibilityFunction else { return nil }
-    let result = function(pid)
-    return result > 0 ? result : nil
+    private func saveSettings()
+    {
+        settings.save(sliderValues: sliderValues, mutedAppIDs: mutedAppIDs)
+    }
+
+    private func applyLaunchAtLogin()
+    {
+        do
+        {
+            if launchAtLogin
+            {
+                try SMAppService.mainApp.register()
+            }
+            else
+            {
+                try SMAppService.mainApp.unregister()
+            }
+        }
+        catch
+        {
+            report(error)
+        }
+    }
+
+    private func report(_ error: Error)
+    {
+        let message = error.localizedDescription
+        if lastError != message
+        {
+            lastError = message
+        }
+
+        NSLog("AudioBlender: %@", message)
+    }
 }

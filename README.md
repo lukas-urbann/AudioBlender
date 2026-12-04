@@ -3,8 +3,8 @@
 Mixer hlasitosti jednotlivých aplikací pro macOS, podobný tomu ve Windows.
 Sedí v menu baru (pravý horní panel). Po kliknutí ukáže **jen aplikace, které
 právě hrají zvuk**, a každá má vlastní slider hlasitosti a tlačítko ztlumení.
-Pravé kliknutí na ikonu otevře menu: **Vrátit všem 100 %**, **Spouštět po
-přihlášení** a **Ukončit AudioBlender**.
+Pravé kliknutí na ikonu otevře menu: **Reset All to 100 %**, **Launch at Login**
+a **Quit AudioBlender**. Texty v aplikaci jsou anglicky.
 
 - Cílový systém: **macOS 27 „Golden Gate“** (funguje od macOS 14.2 Sonoma výš)
 - Jazyk: Swift 5 + SwiftUI (`MenuBarExtra`)
@@ -29,7 +29,7 @@ jak to obejít:
 **Process taps** jsou moderní, oficiální cesta od Applu, nevyžadují instalaci
 ovladače a na Golden Gate jsou plně podporované. Proto je AudioBlender používá.
 
-Postup v kódu (`ProcessTap.swift`):
+Postup v kódu (`ProcessTap.swift` a `TapRenderer.swift`):
 
 1. Pro aplikaci, které snížíš hlasitost, se vytvoří **tap** s
    `muteBehavior = .mutedWhenTapped`. macOS její zvuk přestane posílat do
@@ -39,7 +39,7 @@ Postup v kódu (`ProcessTap.swift`):
 3. V real-time callbacku se vzorky vynásobí hlasitostí a pošlou na výstup.
    Slider je **logaritmický** (v decibelech, rozsah 50 dB): 100 % = 0 dB,
    75 % ≈ −12,5 dB, 50 % = −25 dB, 0 % = ticho. Odpovídá to tomu, jak ucho
-   vnímá hlasitost. Rozsah se mění v `MixerModel.dynamicRangeDB`.
+   vnímá hlasitost. Rozsah se mění v `VolumeCurve.dynamicRangeDecibels`.
 4. Když vrátíš slider na 100 %, tap se zruší a aplikace hraje zase napřímo.
    Aplikace na 100 % tedy AudioBlender vůbec neovlivňuje.
 
@@ -136,7 +136,7 @@ Text dotazu je v `Config/Info.plist` (`NSAudioCaptureUsageDescription`).
 4. Klikni na reproduktor → ztlumení / zrušení ztlumení.
 5. Zastav přehrávání → po ~4 s aplikace ze seznamu zmizí.
 6. Přepni výstup (Ovládací centrum → Zvuk → např. AirPods) → hlasitosti platí dál.
-7. Ukonči AudioBlender (pravé kliknutí na ikonu → Ukončit) → všechny aplikace hrají
+7. Ukonči AudioBlender (pravé kliknutí na ikonu → Quit AudioBlender) → všechny aplikace hrají
    zase normálně.
 
 Logy: v Xcode dole konzole, nebo aplikace **Console** → filtr `AudioBlender`.
@@ -148,7 +148,7 @@ Logy: v Xcode dole konzole, nebo aplikace **Console** → filtr `AudioBlender`.
    (Rychlejší alternativa: **Product → Show Build Folder in Finder** →
    `Products/Debug/AudioBlender.app`.)
 3. Přetáhni `AudioBlender.app` do složky **Aplikace** a spusť ho odtud.
-4. Pravé kliknutí na ikonu → zaškrtni **Spouštět po přihlášení**.
+4. Pravé kliknutí na ikonu → zaškrtni **Launch at Login**.
 
 Po přesunu do Aplikací se může znovu objevit dotaz na oprávnění – povol ho.
 
@@ -175,9 +175,13 @@ AudioBlender/
 ├── AudioBlender/               zdrojáky (Xcode je bere automaticky celou složku)
 │   ├── AudioBlenderApp.swift   vstupní bod
 │   ├── AppDelegate.swift       ikona v menu baru, okno (levý klik) a menu (pravý klik)
-│   ├── MixerView.swift         UI okna (SwiftUI)
+│   ├── MixerView.swift         UI okna (SwiftUI), pevné rozměry v MixerLayout
 │   ├── MixerModel.swift        kdo hraje, hlasitosti, správa tapů
-│   ├── ProcessTap.swift        tap + agregátní zařízení + real-time zpracování
+│   ├── MixerSettings.swift     ukládání hlasitostí mezi spuštěními
+│   ├── VolumeCurve.swift       logaritmický převod slideru na zesílení
+│   ├── AudioAppResolver.swift  přiřazení helper procesů k hlavní aplikaci
+│   ├── ProcessTap.swift        tap + agregátní zařízení
+│   ├── TapRenderer.swift       real-time zpracování zvuku
 │   └── CoreAudioHelpers.swift  čtení vlastností z Core Audio
 ├── Config/Info.plist           LSUIElement (bez Docku) + text oprávnění
 └── project.yml                 záloha pro XcodeGen

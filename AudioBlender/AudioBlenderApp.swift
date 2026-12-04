@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// Vstupní bod aplikace (obdoba `Main` / první scény v Unity).
-///
-/// Ikonu v menu baru spravuje `AppDelegate` přes AppKit (`NSStatusItem`),
-/// protože SwiftUI `MenuBarExtra` neumí rozlišit levé a pravé kliknutí.
-/// Aplikace nemá ikonu v Docku, protože v Info.plist je `LSUIElement = YES`.
+// App entry point. The menu bar icon lives in AppDelegate (AppKit can tell left from right click).
 @main
-struct AudioBlenderApp: App {
+struct AudioBlenderApp: App
+{
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
-    var body: some Scene {
-        // SwiftUI vyžaduje aspoň jednu scénu; žádné okno se ale neotevře.
-        Settings { EmptyView() }
+    // SwiftUI needs at least one scene; this one never opens a window.
+    var body: some Scene
+    {
+        Settings
+        {
+            EmptyView()
+        }
     }
 }

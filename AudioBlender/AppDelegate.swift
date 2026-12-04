@@ -1,92 +1,142 @@
 import AppKit
 import SwiftUI
 
-/// Ikona v menu baru:
-/// - levé kliknutí → okno mixeru (NSPopover se SwiftUI obsahem),
-/// - pravé kliknutí (nebo Ctrl + klik) → menu s nastavením a ukončením.
+// Menu bar icon: left click opens the mixer popup, right click (or Ctrl + click) opens the menu.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate
+{
     private let model = MixerModel()
-    private var statusItem: NSStatusItem?
     private let popover = NSPopover()
+    private var statusItem: NSStatusItem?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let hosting = NSHostingController(rootView: MixerView().environmentObject(model))
-        hosting.sizingOptions = .preferredContentSize   // okno se přizpůsobí počtu aplikací
-        popover.contentViewController = hosting
-        popover.behavior = .transient                   // zavře se kliknutím mimo
+    func applicationDidFinishLaunching(_ notification: Notification)
+    {
+        setUpPopover()
+        setUpStatusItem()
+    }
+
+    // MARK: - Setup
+
+    private func setUpPopover()
+    {
+        let rootView = MixerView().environmentObject(model)
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sizingOptions = .preferredContentSize
+
+        popover.contentViewController = hostingController
+        popover.behavior = .transient
         popover.animates = true
+    }
 
+    private func setUpStatusItem()
+    {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
+
+        if let button = item.button
+        {
             button.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "AudioBlender")
             button.image?.isTemplate = true
             button.target = self
             button.action = #selector(statusItemClicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
+
         statusItem = item
     }
 
-    // MARK: - Kliknutí na ikonu
+    // MARK: - Clicks
 
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
-        let event = NSApp.currentEvent
-        let isRightClick = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-        if isRightClick {
-            showContextMenu(from: sender)
-        } else {
-            togglePopover(from: sender)
+    @objc private func statusItemClicked(_ button: NSStatusBarButton)
+    {
+        if isRightClick(NSApp.currentEvent)
+        {
+            showContextMenu(from: button)
+        }
+        else
+        {
+            togglePopover(from: button)
         }
     }
 
-    private func togglePopover(from button: NSStatusBarButton) {
-        if popover.isShown {
+    private func isRightClick(_ event: NSEvent?) -> Bool
+    {
+        guard let event else
+        {
+            return false
+        }
+
+        let isRightMouse = event.type == .rightMouseUp
+        let isControlClick = event.modifierFlags.contains(.control)
+        return isRightMouse || isControlClick
+    }
+
+    private func togglePopover(from button: NSStatusBarButton)
+    {
+        if popover.isShown
+        {
             popover.performClose(nil)
-        } else {
-            NSApp.activate()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            return
         }
+
+        NSApp.activate()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
-    private func showContextMenu(from button: NSStatusBarButton) {
+    // MARK: - Context menu
+
+    private func showContextMenu(from button: NSStatusBarButton)
+    {
         popover.performClose(nil)
 
         let menu = NSMenu()
-
-        let reset = NSMenuItem(title: "Vrátit všem 100 %", action: #selector(resetAll), keyEquivalent: "r")
-        reset.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
-        reset.target = self
-        menu.addItem(reset)
-
+        menu.addItem(makeResetItem())
         menu.addItem(.separator())
-
-        let login = NSMenuItem(title: "Spouštět po přihlášení", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
-        login.state = model.launchAtLogin ? .on : .off
-        login.target = self
-        menu.addItem(login)
-
+        menu.addItem(makeLaunchAtLoginItem())
         menu.addItem(.separator())
+        menu.addItem(makeQuitItem())
 
-        let quit = NSMenuItem(title: "Ukončit AudioBlender", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        let belowButton = NSPoint(x: 0, y: button.bounds.height + 4)
+        menu.popUp(positioning: nil, at: belowButton, in: button)
     }
 
-    // MARK: - Akce z menu
-
-    @objc private func resetAll() {
-        model.resetAll()
+    private func makeResetItem() -> NSMenuItem
+    {
+        let item = NSMenuItem(title: "Reset All to 100 %", action: #selector(resetAllVolumes), keyEquivalent: "r")
+        item.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
+        item.target = self
+        return item
     }
 
-    @objc private func toggleLaunchAtLogin() {
+    private func makeLaunchAtLoginItem() -> NSMenuItem
+    {
+        let item = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        item.state = model.launchAtLogin ? .on : .off
+        item.target = self
+        return item
+    }
+
+    private func makeQuitItem() -> NSMenuItem
+    {
+        let item = NSMenuItem(title: "Quit AudioBlender", action: #selector(quitApp), keyEquivalent: "q")
+        item.target = self
+        return item
+    }
+
+    // MARK: - Menu actions
+
+    @objc private func resetAllVolumes()
+    {
+        model.resetAllVolumes()
+    }
+
+    @objc private func toggleLaunchAtLogin()
+    {
         model.launchAtLogin.toggle()
     }
 
-    @objc private func quit() {
+    @objc private func quitApp()
+    {
         NSApp.terminate(nil)
     }
 }

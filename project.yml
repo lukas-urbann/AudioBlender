@@ -1,5 +1,4 @@
-# Záložní varianta: pokud by se AudioBlender.xcodeproj neotevřel,
-# nainstaluj XcodeGen (brew install xcodegen) a spusť `xcodegen` v této složce.
+# Fallback: if AudioBlender.xcodeproj does not open, run `brew install xcodegen` and then `xcodegen` here.
 name: AudioBlender
 options:
   deploymentTarget:
@@ -14,7 +13,7 @@ targets:
       path: Config/Info.plist
       properties:
         LSUIElement: true
-        NSAudioCaptureUsageDescription: AudioBlender potřebuje přístup ke zvuku ostatních aplikací, aby jim mohl měnit hlasitost. Zvuk se nikam neukládá ani neodesílá.
+        NSAudioCaptureUsageDescription: AudioBlender needs access to other apps' audio to change their volume. Audio is never recorded or sent anywhere.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: cz.audioblender.AudioBlender
