@@ -11,6 +11,7 @@
 [![Menu bar app](https://img.shields.io/badge/menu%20bar-app-4C8C4A)](#how-this-works)
 [![Price](https://img.shields.io/badge/price-free-4C8C4A)](../../releases)
 [![Vibecoded](https://img.shields.io/badge/vibecoded-100%25-blueviolet)](#faq)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [**Download**](../../releases) · [How this works](#how-this-works) · [FAQ](#faq)
 
@@ -74,3 +75,7 @@ Thanks.
 Cool.
 
 </details>
+
+## License
+
+[MIT](LICENSE)
