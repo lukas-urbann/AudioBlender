@@ -1,21 +1,17 @@
 import AppKit
 
 // The app a process belongs to (helper processes like "Chrome Helper" map to the main app).
-struct ResolvedApp
-{
+struct ResolvedApp {
     let id: String
     let name: String
     let icon: NSImage?
 }
 
-final class AudioAppResolver
-{
+final class AudioAppResolver {
     private var cache: [pid_t: ResolvedApp] = [:]
 
-    func resolve(processID: pid_t, bundleID: String?) -> ResolvedApp
-    {
-        if let cachedApp = cache[processID]
-        {
+    func resolve(processID: pid_t, bundleID: String?) -> ResolvedApp {
+        if let cachedApp = cache[processID] {
             return cachedApp
         }
 
@@ -26,80 +22,55 @@ final class AudioAppResolver
         return resolvedApp
     }
 
-    func forgetProcesses(except liveProcessIDs: Set<pid_t>)
-    {
+    func forgetProcesses(except liveProcessIDs: Set<pid_t>) {
         cache = cache.filter { liveProcessIDs.contains($0.key) }
     }
 
     // MARK: - Lookup
 
-    private func findOwningApp(processID: pid_t, bundleID: String?) -> NSRunningApplication?
-    {
+    private func findOwningApp(processID: pid_t, bundleID: String?) -> NSRunningApplication? {
         var app = NSRunningApplication(processIdentifier: processID)
 
-        if let responsibleApp = findResponsibleApp(processID: processID)
-        {
+        if let responsibleApp = findResponsibleApp(processID: processID) {
             app = responsibleApp
         }
 
-        let isRegularApp = app?.activationPolicy == .regular
-        if isRegularApp
-        {
+        if app?.activationPolicy == .regular {
             return app
         }
 
         let helperBundleID = app?.bundleIdentifier ?? bundleID
-        if let parentApp = findParentApp(helperBundleID: helperBundleID)
-        {
+        if let parentApp = findParentApp(helperBundleID: helperBundleID) {
             return parentApp
         }
 
         return app
     }
 
-    private func findResponsibleApp(processID: pid_t) -> NSRunningApplication?
-    {
-        guard let responsibleID = responsibleProcessID(for: processID) else
-        {
+    private func findResponsibleApp(processID: pid_t) -> NSRunningApplication? {
+        guard let responsibleID = responsibleProcessID(for: processID), responsibleID != processID else {
             return nil
         }
-
-        if responsibleID == processID
-        {
-            return nil
-        }
-
         return NSRunningApplication(processIdentifier: responsibleID)
     }
 
     // Fallback: "com.google.Chrome.helper" belongs to the running app "com.google.Chrome".
-    private func findParentApp(helperBundleID: String?) -> NSRunningApplication?
-    {
-        guard let helperBundleID else
-        {
-            return nil
-        }
+    private func findParentApp(helperBundleID: String?) -> NSRunningApplication? {
+        guard let helperBundleID else { return nil }
 
         let runningApps = NSWorkspace.shared.runningApplications
-        let parentApp = runningApps.first
-        { candidate in
-            isParent(candidate, ofHelper: helperBundleID)
-        }
-        return parentApp
+        return runningApps.first { isParent($0, ofHelper: helperBundleID) }
     }
 
-    private func isParent(_ candidate: NSRunningApplication, ofHelper helperBundleID: String) -> Bool
-    {
-        guard candidate.activationPolicy == .regular, let candidateID = candidate.bundleIdentifier else
-        {
+    private func isParent(_ candidate: NSRunningApplication, ofHelper helperBundleID: String) -> Bool {
+        guard candidate.activationPolicy == .regular, let candidateID = candidate.bundleIdentifier else {
             return false
         }
 
         return helperBundleID.hasPrefix(candidateID + ".")
     }
 
-    private func makeResolvedApp(_ app: NSRunningApplication?, processID: pid_t, bundleID: String?) -> ResolvedApp
-    {
+    private func makeResolvedApp(_ app: NSRunningApplication?, processID: pid_t, bundleID: String?) -> ResolvedApp {
         let fallbackID = bundleID ?? "pid-\(processID)"
         let fallbackName = bundleID ?? "PID \(processID)"
 
@@ -115,29 +86,16 @@ final class AudioAppResolver
 // System function (not in public headers) that Activity Monitor uses; loaded dynamically.
 private typealias ResponsibilityFunction = @convention(c) (pid_t) -> pid_t
 
-private let responsibilityFunction: ResponsibilityFunction? =
-{
+private let responsibilityFunction: ResponsibilityFunction? = {
     let defaultHandle = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
-    guard let symbol = dlsym(defaultHandle, "responsibility_get_pid_responsible_for_pid") else
-    {
-        return nil
-    }
+    guard let symbol = dlsym(defaultHandle, "responsibility_get_pid_responsible_for_pid") else { return nil }
 
     return unsafeBitCast(symbol, to: ResponsibilityFunction.self)
 }()
 
-private func responsibleProcessID(for processID: pid_t) -> pid_t?
-{
-    guard let function = responsibilityFunction else
-    {
-        return nil
-    }
+private func responsibleProcessID(for processID: pid_t) -> pid_t? {
+    guard let function = responsibilityFunction else { return nil }
 
     let responsibleID = function(processID)
-    if responsibleID <= 0
-    {
-        return nil
-    }
-
-    return responsibleID
+    return responsibleID > 0 ? responsibleID : nil
 }

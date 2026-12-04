@@ -3,22 +3,19 @@ import SwiftUI
 
 // Menu bar icon: left click opens the mixer popup, right click (or Ctrl + click) opens the menu.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate
-{
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = MixerModel()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
 
-    func applicationDidFinishLaunching(_ notification: Notification)
-    {
+    func applicationDidFinishLaunching(_ notification: Notification) {
         setUpPopover()
         setUpStatusItem()
     }
 
     // MARK: - Setup
 
-    private func setUpPopover()
-    {
+    private func setUpPopover() {
         let rootView = MixerView().environmentObject(model)
         let hostingController = NSHostingController(rootView: rootView)
         hostingController.sizingOptions = .preferredContentSize
@@ -28,12 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate
         popover.animates = true
     }
 
-    private func setUpStatusItem()
-    {
+    private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
-        if let button = item.button
-        {
+        if let button = item.button {
             button.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "AudioBlender")
             button.image?.isTemplate = true
             button.target = self
@@ -46,34 +41,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate
 
     // MARK: - Clicks
 
-    @objc private func statusItemClicked(_ button: NSStatusBarButton)
-    {
-        if isRightClick(NSApp.currentEvent)
-        {
+    @objc private func statusItemClicked(_ button: NSStatusBarButton) {
+        if isRightClick(NSApp.currentEvent) {
             showContextMenu(from: button)
-        }
-        else
-        {
+        } else {
             togglePopover(from: button)
         }
     }
 
-    private func isRightClick(_ event: NSEvent?) -> Bool
-    {
-        guard let event else
-        {
-            return false
-        }
+    private func isRightClick(_ event: NSEvent?) -> Bool {
+        guard let event else { return false }
 
         let isRightMouse = event.type == .rightMouseUp
         let isControlClick = event.modifierFlags.contains(.control)
         return isRightMouse || isControlClick
     }
 
-    private func togglePopover(from button: NSStatusBarButton)
-    {
-        if popover.isShown
-        {
+    private func togglePopover(from button: NSStatusBarButton) {
+        if popover.isShown {
             popover.performClose(nil)
             return
         }
@@ -85,8 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate
 
     // MARK: - Context menu
 
-    private func showContextMenu(from button: NSStatusBarButton)
-    {
+    private func showContextMenu(from button: NSStatusBarButton) {
         popover.performClose(nil)
 
         let menu = NSMenu()
@@ -100,24 +84,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate
         menu.popUp(positioning: nil, at: belowButton, in: button)
     }
 
-    private func makeResetItem() -> NSMenuItem
-    {
+    private func makeResetItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Reset All to 100 %", action: #selector(resetAllVolumes), keyEquivalent: "r")
         item.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)
         item.target = self
         return item
     }
 
-    private func makeLaunchAtLoginItem() -> NSMenuItem
-    {
+    private func makeLaunchAtLoginItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         item.state = model.launchAtLogin ? .on : .off
         item.target = self
         return item
     }
 
-    private func makeQuitItem() -> NSMenuItem
-    {
+    private func makeQuitItem() -> NSMenuItem {
         let item = NSMenuItem(title: "Quit AudioBlender", action: #selector(quitApp), keyEquivalent: "q")
         item.target = self
         return item
@@ -125,18 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate
 
     // MARK: - Menu actions
 
-    @objc private func resetAllVolumes()
-    {
+    @objc private func resetAllVolumes() {
         model.resetAllVolumes()
     }
 
-    @objc private func toggleLaunchAtLogin()
-    {
+    @objc private func toggleLaunchAtLogin() {
         model.launchAtLogin.toggle()
     }
 
-    @objc private func quitApp()
-    {
+    @objc private func quitApp() {
         NSApp.terminate(nil)
     }
 }

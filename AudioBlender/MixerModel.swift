@@ -4,16 +4,14 @@ import CoreAudio
 import ServiceManagement
 
 // One row in the mixer. An app can own several audio processes (browsers, Discord...).
-struct AudioApp: Identifiable, Equatable
-{
+struct AudioApp: Identifiable, Equatable {
     let id: String
     let name: String
     let icon: NSImage?
     let processObjectIDs: [AudioObjectID]
     let isPlaying: Bool
 
-    static func == (lhs: AudioApp, rhs: AudioApp) -> Bool
-    {
+    static func == (lhs: AudioApp, rhs: AudioApp) -> Bool {
         let sameIdentity = lhs.id == rhs.id && lhs.name == rhs.name
         let sameState = lhs.processObjectIDs == rhs.processObjectIDs && lhs.isPlaying == rhs.isPlaying
         return sameIdentity && sameState
@@ -22,16 +20,13 @@ struct AudioApp: Identifiable, Equatable
 
 // Tracks which apps play audio, stores their volumes and keeps one tap per quieted app.
 // Everything runs on the main thread (timer and Core Audio listeners use the main queue).
-final class MixerModel: ObservableObject
-{
+final class MixerModel: ObservableObject {
     @Published private(set) var visibleApps: [AudioApp] = []
     @Published private(set) var sliderValues: [String: Float] = [:]
     @Published private(set) var mutedAppIDs: Set<String> = []
     @Published private(set) var lastError: String?
-    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
-    {
-        didSet
-        {
+    @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
+        didSet {
             applyLaunchAtLogin()
         }
     }
@@ -46,8 +41,7 @@ final class MixerModel: ObservableObject
     private var activeTaps: [String: ProcessTap] = [:]
     private var refreshTimer: Timer?
 
-    init()
-    {
+    init() {
         sliderValues = settings.loadSliderValues()
         mutedAppIDs = settings.loadMutedAppIDs()
 
@@ -59,39 +53,31 @@ final class MixerModel: ObservableObject
         refresh()
     }
 
-    deinit
-    {
+    deinit {
         refreshTimer?.invalidate()
         stopAllTaps()
     }
 
     // MARK: - Actions from the UI
 
-    func sliderValue(for appID: String) -> Float
-    {
-        return sliderValues[appID] ?? 1
+    func sliderValue(for appID: String) -> Float {
+        sliderValues[appID] ?? 1
     }
 
-    func isMuted(_ appID: String) -> Bool
-    {
-        return mutedAppIDs.contains(appID)
+    func isMuted(_ appID: String) -> Bool {
+        mutedAppIDs.contains(appID)
     }
 
-    func setSliderValue(_ value: Float, for appID: String)
-    {
+    func setSliderValue(_ value: Float, for appID: String) {
         sliderValues[appID] = max(0, min(value, 1))
         saveSettings()
         updateTaps()
     }
 
-    func toggleMute(_ appID: String)
-    {
-        if mutedAppIDs.contains(appID)
-        {
+    func toggleMute(_ appID: String) {
+        if mutedAppIDs.contains(appID) {
             mutedAppIDs.remove(appID)
-        }
-        else
-        {
+        } else {
             mutedAppIDs.insert(appID)
         }
 
@@ -99,30 +85,23 @@ final class MixerModel: ObservableObject
         updateTaps()
     }
 
-    func resetAllVolumes()
-    {
+    func resetAllVolumes() {
         sliderValues = [:]
         mutedAppIDs = []
         saveSettings()
         updateTaps()
     }
 
-    func openPrivacySettings()
-    {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") else
-        {
-            return
-        }
+    func openPrivacySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") else { return }
 
         NSWorkspace.shared.open(url)
     }
 
     // MARK: - Observing
 
-    private func startRefreshTimer()
-    {
-        let timer = Timer(timeInterval: 1, repeats: true)
-        { [weak self] _ in
+    private func startRefreshTimer() {
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             self?.refresh()
         }
 
@@ -130,86 +109,66 @@ final class MixerModel: ObservableObject
         refreshTimer = timer
     }
 
-    private func listenForAudioProcessChanges()
-    {
+    private func listenForAudioProcessChanges() {
         var address = AudioObjectID.propertyAddress(kAudioHardwarePropertyProcessObjectList)
-        AudioObjectAddPropertyListenerBlock(.system, &address, .main)
-        { [weak self] _, _ in
+        AudioObjectAddPropertyListenerBlock(.system, &address, .main) { [weak self] _, _ in
             self?.refresh()
         }
     }
 
     // Taps are bound to the output device, so rebuild them when the user switches output.
-    private func listenForOutputDeviceChanges()
-    {
+    private func listenForOutputDeviceChanges() {
         var address = AudioObjectID.propertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
-        AudioObjectAddPropertyListenerBlock(.system, &address, .main)
-        { [weak self] _, _ in
+        AudioObjectAddPropertyListenerBlock(.system, &address, .main) { [weak self] _, _ in
             self?.stopAllTaps()
             self?.updateTaps()
         }
     }
 
-    private func listenForAppTermination()
-    {
+    private func listenForAppTermination() {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
             queue: .main
-        )
-        { [weak self] _ in
+        ) { [weak self] _ in
             self?.stopAllTaps()
         }
     }
 
     // MARK: - Refresh
 
-    private func refresh()
-    {
-        guard let processObjects = try? AudioObjectID.audioProcessObjects() else
-        {
-            return
-        }
+    private func refresh() {
+        guard let processObjects = try? AudioObjectID.audioProcessObjects() else { return }
 
         allApps = groupProcessesByApp(processObjects)
         rememberPlayingApps()
 
         let newVisibleApps = findVisibleApps()
-        if newVisibleApps != visibleApps
-        {
+        if newVisibleApps != visibleApps {
             visibleApps = newVisibleApps
         }
 
         updateTaps()
     }
 
-    private func groupProcessesByApp(_ processObjects: [AudioObjectID]) -> [String: AudioApp]
-    {
+    private func groupProcessesByApp(_ processObjects: [AudioObjectID]) -> [String: AudioApp] {
         var processesByApp: [String: [AudioObjectID]] = [:]
         var resolvedApps: [String: ResolvedApp] = [:]
         var playingAppIDs: Set<String> = []
         var liveProcessIDs: Set<pid_t> = []
 
-        for processObject in processObjects
-        {
-            guard let processID = try? processObject.processID() else
-            {
-                continue
-            }
-
-            let isOtherProcess = processID > 0 && processID != ownProcessID
-            if !isOtherProcess
-            {
-                continue
-            }
+        for processObject in processObjects {
+            guard let processID = try? processObject.processID(),
+                  processID > 0,
+                  processID != ownProcessID
+            else { continue }
 
             let app = appResolver.resolve(processID: processID, bundleID: processObject.processBundleID())
             liveProcessIDs.insert(processID)
             resolvedApps[app.id] = app
             processesByApp[app.id, default: []].append(processObject)
 
-            if processObject.isProcessPlayingAudio()
-            {
+            if processObject.isProcessPlayingAudio() {
                 playingAppIDs.insert(app.id)
             }
         }
@@ -217,8 +176,7 @@ final class MixerModel: ObservableObject
         appResolver.forgetProcesses(except: liveProcessIDs)
 
         var apps: [String: AudioApp] = [:]
-        for (appID, objectIDs) in processesByApp
-        {
+        for (appID, objectIDs) in processesByApp {
             let resolvedApp = resolvedApps[appID]
             apps[appID] = AudioApp(
                 id: appID,
@@ -231,40 +189,29 @@ final class MixerModel: ObservableObject
         return apps
     }
 
-    private func rememberPlayingApps()
-    {
+    private func rememberPlayingApps() {
         let now = Date()
-        for app in allApps.values where app.isPlaying
-        {
+        for app in allApps.values where app.isPlaying {
             lastPlayedAt[app.id] = now
         }
     }
 
     // Playing apps plus apps that stopped a moment ago (so rows don't flicker).
-    private func findVisibleApps() -> [AudioApp]
-    {
+    private func findVisibleApps() -> [AudioApp] {
         let visible = allApps.values.filter { isRecentlyPlaying($0) }
-        let sorted = visible.sorted(by: isOrderedByName)
-        return sorted
+        return visible.sorted(by: isOrderedByName)
     }
 
-    private func isOrderedByName(_ first: AudioApp, _ second: AudioApp) -> Bool
-    {
-        let comparison = first.name.localizedCaseInsensitiveCompare(second.name)
-        return comparison == .orderedAscending
+    private func isOrderedByName(_ first: AudioApp, _ second: AudioApp) -> Bool {
+        first.name.localizedCaseInsensitiveCompare(second.name) == .orderedAscending
     }
 
-    private func isRecentlyPlaying(_ app: AudioApp) -> Bool
-    {
-        if app.isPlaying
-        {
+    private func isRecentlyPlaying(_ app: AudioApp) -> Bool {
+        if app.isPlaying {
             return true
         }
 
-        guard let lastPlayed = lastPlayedAt[app.id] else
-        {
-            return false
-        }
+        guard let lastPlayed = lastPlayedAt[app.id] else { return false }
 
         let secondsSinceStop = Date().timeIntervalSince(lastPlayed)
         return secondsSinceStop < stoppedAppVisibleSeconds
@@ -273,100 +220,71 @@ final class MixerModel: ObservableObject
     // MARK: - Taps
 
     // Apps at 100 % get no tap and play directly, as if AudioBlender wasn't running.
-    private func updateTaps()
-    {
+    private func updateTaps() {
         let wantedGains = findAppsNeedingTap()
 
         removeUnneededTaps(wantedGains: wantedGains)
-        if wantedGains.isEmpty
-        {
-            return
-        }
 
-        guard let outputDevice = findOutputDevice() else
-        {
-            return
-        }
+        guard !wantedGains.isEmpty, let outputDevice = findOutputDevice() else { return }
 
-        for (appID, gain) in wantedGains
-        {
+        for (appID, gain) in wantedGains {
             createOrUpdateTap(appID: appID, gain: gain, outputDevice: outputDevice)
         }
     }
 
-    private func findAppsNeedingTap() -> [String: Float]
-    {
+    private func findAppsNeedingTap() -> [String: Float] {
         var wantedGains: [String: Float] = [:]
 
-        for appID in allApps.keys
-        {
+        for appID in allApps.keys {
             let slider = isMuted(appID) ? 0 : sliderValue(for: appID)
-            if slider < 0.999
-            {
+            if slider < 0.999 {
                 wantedGains[appID] = VolumeCurve.gain(forSlider: slider)
             }
         }
         return wantedGains
     }
 
-    private func removeUnneededTaps(wantedGains: [String: Float])
-    {
-        for (appID, tap) in activeTaps
-        {
+    private func removeUnneededTaps(wantedGains: [String: Float]) {
+        for (appID, tap) in activeTaps {
             let isStillWanted = wantedGains[appID] != nil
             let hasSameProcesses = allApps[appID]?.processObjectIDs == tap.processObjectIDs
 
-            if !isStillWanted || !hasSameProcesses
-            {
+            if !isStillWanted || !hasSameProcesses {
                 tap.stop()
                 activeTaps[appID] = nil
             }
         }
     }
 
-    private func createOrUpdateTap(appID: String, gain: Float, outputDevice: AudioDeviceID)
-    {
-        if let existingTap = activeTaps[appID]
-        {
+    private func createOrUpdateTap(appID: String, gain: Float, outputDevice: AudioDeviceID) {
+        if let existingTap = activeTaps[appID] {
             existingTap.gain = gain
             return
         }
 
-        guard let app = allApps[appID] else
-        {
-            return
-        }
+        guard let app = allApps[appID] else { return }
 
         let tap = ProcessTap(processObjectIDs: app.processObjectIDs, gain: gain)
-        do
-        {
+        do {
             try tap.start(outputDeviceID: outputDevice)
             activeTaps[appID] = tap
             lastError = nil
-        }
-        catch
-        {
+        } catch {
             report(error)
         }
     }
 
-    private func findOutputDevice() -> AudioDeviceID?
-    {
-        do
-        {
+    private func findOutputDevice() -> AudioDeviceID? {
+        do {
             return try AudioObjectID.defaultOutputDevice()
-        }
-        catch
-        {
+        } catch {
             report(error)
             return nil
         }
     }
 
-    private func stopAllTaps()
-    {
-        for tap in activeTaps.values
-        {
+    private func stopAllTaps() {
+        for tap in activeTaps.values {
             tap.stop()
         }
         activeTaps.removeAll()
@@ -374,35 +292,25 @@ final class MixerModel: ObservableObject
 
     // MARK: - Settings and errors
 
-    private func saveSettings()
-    {
+    private func saveSettings() {
         settings.save(sliderValues: sliderValues, mutedAppIDs: mutedAppIDs)
     }
 
-    private func applyLaunchAtLogin()
-    {
-        do
-        {
-            if launchAtLogin
-            {
+    private func applyLaunchAtLogin() {
+        do {
+            if launchAtLogin {
                 try SMAppService.mainApp.register()
-            }
-            else
-            {
+            } else {
                 try SMAppService.mainApp.unregister()
             }
-        }
-        catch
-        {
+        } catch {
             report(error)
         }
     }
 
-    private func report(_ error: Error)
-    {
+    private func report(_ error: Error) {
         let message = error.localizedDescription
-        if lastError != message
-        {
+        if lastError != message {
             lastError = message
         }
 
