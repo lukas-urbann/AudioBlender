@@ -165,6 +165,10 @@ final class MixerModel: ObservableObject {
 
             let app = appResolver.resolve(processID: processID, bundleID: processObject.processBundleID())
             liveProcessIDs.insert(processID)
+
+            if app.isSystemComponent {
+                continue
+            }
             resolvedApps[app.id] = app
             processesByApp[app.id, default: []].append(processObject)
 
@@ -225,10 +229,28 @@ final class MixerModel: ObservableObject {
 
         removeUnneededTaps(wantedGains: wantedGains)
 
-        guard !wantedGains.isEmpty, let outputDevice = findOutputDevice() else { return }
+        guard !wantedGains.isEmpty else {
+            lastError = nil
+            return
+        }
+
+        guard let outputDevice = findOutputDevice() else { return }
+
+        let liveProcessObjects = Set((try? AudioObjectID.audioProcessObjects()) ?? [])
+        var allTapsRunning = true
 
         for (appID, gain) in wantedGains {
-            createOrUpdateTap(appID: appID, gain: gain, outputDevice: outputDevice)
+            let isRunning = createOrUpdateTap(
+                appID: appID,
+                gain: gain,
+                outputDevice: outputDevice,
+                liveProcessObjects: liveProcessObjects
+            )
+            allTapsRunning = allTapsRunning && isRunning
+        }
+
+        if allTapsRunning {
+            lastError = nil
         }
     }
 
@@ -256,21 +278,35 @@ final class MixerModel: ObservableObject {
         }
     }
 
-    private func createOrUpdateTap(appID: String, gain: Float, outputDevice: AudioDeviceID) {
+    // Returns false when the tap could not be started (it is retried on the next refresh).
+    private func createOrUpdateTap(
+        appID: String,
+        gain: Float,
+        outputDevice: AudioDeviceID,
+        liveProcessObjects: Set<AudioObjectID>
+    ) -> Bool {
         if let existingTap = activeTaps[appID] {
             existingTap.gain = gain
-            return
+            return true
         }
 
-        guard let app = allApps[appID] else { return }
+        guard let app = allApps[appID] else { return true }
 
-        let tap = ProcessTap(processObjectIDs: app.processObjectIDs, gain: gain)
+        // Processes can quit between refreshes; tapping a dead one fails the whole tap.
+        let liveObjectIDs = app.processObjectIDs.filter { liveProcessObjects.contains($0) }
+        guard !liveObjectIDs.isEmpty else { return true }
+
+        let tap = ProcessTap(processObjectIDs: liveObjectIDs, gain: gain)
         do {
             try tap.start(outputDeviceID: outputDevice)
             activeTaps[appID] = tap
-            lastError = nil
+            return true
+        } catch let error as CoreAudioError where error.isStaleObject {
+            NSLog("AudioBlender: process of %@ went away, retrying on next refresh", appID)
+            return true
         } catch {
             report(error)
+            return false
         }
     }
 

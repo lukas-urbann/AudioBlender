@@ -6,6 +6,11 @@ struct CoreAudioError: LocalizedError {
     let status: OSStatus
     let operation: String
 
+    // The process (or device) went away before we could use it.
+    var isStaleObject: Bool {
+        status == OSStatus(kAudioHardwareBadObjectError)
+    }
+
     var errorDescription: String? {
         "\(operation) failed (OSStatus \(status) \(fourCharacterCode))"
     }

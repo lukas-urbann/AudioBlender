@@ -5,6 +5,7 @@ struct ResolvedApp {
     let id: String
     let name: String
     let icon: NSImage?
+    let isSystemComponent: Bool
 }
 
 final class AudioAppResolver {
@@ -77,7 +78,12 @@ final class AudioAppResolver {
         let id = app?.bundleIdentifier ?? fallbackID
         let name = app?.localizedName ?? fallbackName
 
-        return ResolvedApp(id: id, name: name, icon: app?.icon)
+        // Background parts of macOS (Control Center, Siri...) play UI sounds but are not real apps.
+        let isAppleBundle = id.hasPrefix("com.apple.")
+        let isRegularApp = app?.activationPolicy == .regular
+        let isSystemComponent = isAppleBundle && !isRegularApp
+
+        return ResolvedApp(id: id, name: name, icon: app?.icon, isSystemComponent: isSystemComponent)
     }
 }
 
