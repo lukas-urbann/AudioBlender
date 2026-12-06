@@ -5,11 +5,12 @@ struct ResolvedApp {
     let id: String
     let name: String
     let icon: NSImage?
-    let isSystemComponent: Bool
+    let isBackgroundProcess: Bool
 }
 
 final class AudioAppResolver {
     private var cache: [pid_t: ResolvedApp] = [:]
+    private var installedAppCache: [String: ResolvedApp?] = [:]
 
     func resolve(processID: pid_t, bundleID: String?) -> ResolvedApp {
         if let cachedApp = cache[processID] {
@@ -25,6 +26,28 @@ final class AudioAppResolver {
 
     func forgetProcesses(except liveProcessIDs: Set<pid_t>) {
         cache = cache.filter { liveProcessIDs.contains($0.key) }
+    }
+
+    // Name and icon of an app that may not be running (for the overrides window).
+    func installedApp(bundleID: String) -> ResolvedApp? {
+        if let cachedApp = installedAppCache[bundleID] {
+            return cachedApp
+        }
+
+        let installedApp = findInstalledApp(bundleID: bundleID)
+        installedAppCache[bundleID] = installedApp
+        return installedApp
+    }
+
+    private func findInstalledApp(bundleID: String) -> ResolvedApp? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+
+        return ResolvedApp(
+            id: bundleID,
+            name: url.deletingPathExtension().lastPathComponent,
+            icon: NSWorkspace.shared.icon(forFile: url.path),
+            isBackgroundProcess: false
+        )
     }
 
     // MARK: - Lookup
@@ -78,12 +101,25 @@ final class AudioAppResolver {
         let id = app?.bundleIdentifier ?? fallbackID
         let name = app?.localizedName ?? fallbackName
 
-        // Background parts of macOS (Control Center, Siri...) play UI sounds but are not real apps.
-        let isAppleBundle = id.hasPrefix("com.apple.")
-        let isRegularApp = app?.activationPolicy == .regular
-        let isSystemComponent = isAppleBundle && !isRegularApp
+        return ResolvedApp(
+            id: id,
+            name: name,
+            icon: app?.icon,
+            isBackgroundProcess: isBackgroundProcess(app, id: id)
+        )
+    }
 
-        return ResolvedApp(id: id, name: name, icon: app?.icon, isSystemComponent: isSystemComponent)
+    // Daemons and system services play UI sounds but are not apps the user knows, so they are hidden.
+    // Kept: regular apps, and third-party menu bar apps. Apple menu bar parts (Control Center) are hidden.
+    private func isBackgroundProcess(_ app: NSRunningApplication?, id: String) -> Bool {
+        switch app?.activationPolicy {
+        case .regular?:
+            return false
+        case .accessory?:
+            return id.hasPrefix("com.apple.")
+        default:
+            return true
+        }
     }
 }
 

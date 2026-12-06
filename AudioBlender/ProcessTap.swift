@@ -4,10 +4,9 @@ import Foundation
 // Lowers the volume of one app (one or more processes) using a Core Audio process tap:
 // tap the app (macOS mutes its original output) -> aggregate device -> multiply by gain -> speakers.
 final class ProcessTap {
-    let processObjectIDs: [AudioObjectID]
+    private(set) var processObjectIDs: [AudioObjectID]
 
-    // [0] = target gain, [1] = current gain. A raw pointer because the audio thread reads it.
-    private let gainState: UnsafeMutablePointer<Float>
+    private let sharedGain: SharedGain
 
     private var tapID = AudioObjectID.unknown
     private var tapUUID = UUID()
@@ -17,20 +16,17 @@ final class ProcessTap {
 
     init(processObjectIDs: [AudioObjectID], gain: Float) {
         self.processObjectIDs = processObjectIDs
-
-        gainState = .allocate(capacity: 2)
-        gainState[0] = gain
-        gainState[1] = gain
+        sharedGain = SharedGain(gain)
     }
 
     deinit {
         stop()
-        gainState.deallocate()
+        sharedGain.deallocate()
     }
 
     var gain: Float {
-        get { gainState[0] }
-        set { gainState[0] = max(0, min(newValue, 1)) }
+        get { sharedGain.targetGain }
+        set { sharedGain.setTargetGain(max(0, min(newValue, 1))) }
     }
 
     // MARK: - Lifecycle
@@ -56,13 +52,25 @@ final class ProcessTap {
 
     // MARK: - Tap
 
+    // Changes the tapped processes of a running tap, so the app never plays unmuted in between.
+    func updateProcesses(_ newProcessObjectIDs: [AudioObjectID]) throws {
+        guard tapID.isValid else { return }
+
+        var description = makeTapDescription(processObjectIDs: newProcessObjectIDs)
+        var address = AudioObjectID.propertyAddress(kAudioTapPropertyDescription)
+        let size = UInt32(MemoryLayout<CATapDescription>.size)
+
+        let status = withUnsafeMutablePointer(to: &description) { pointer in
+            AudioObjectSetPropertyData(tapID, &address, 0, nil, size, pointer)
+        }
+        try throwIfFailed(status, "Updating process tap")
+
+        processObjectIDs = newProcessObjectIDs
+    }
+
     private func createTap() throws {
-        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         tapUUID = UUID()
-        description.uuid = tapUUID
-        description.name = "AudioBlender tap"
-        description.isPrivate = true
-        description.muteBehavior = CATapMuteBehavior.mutedWhenTapped
+        let description = makeTapDescription(processObjectIDs: processObjectIDs)
 
         // The first call shows the system audio recording permission prompt.
         var newTapID = AudioObjectID.unknown
@@ -70,6 +78,15 @@ final class ProcessTap {
         try throwIfFailed(status, "Creating process tap")
 
         tapID = newTapID
+    }
+
+    private func makeTapDescription(processObjectIDs: [AudioObjectID]) -> CATapDescription {
+        let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
+        description.uuid = tapUUID
+        description.name = "AudioBlender tap"
+        description.isPrivate = true
+        description.muteBehavior = CATapMuteBehavior.mutedWhenTapped
+        return description
     }
 
     private func destroyTap() {
@@ -124,7 +141,7 @@ final class ProcessTap {
     // MARK: - Audio callback
 
     private func startAudioCallback() throws {
-        let gainState = self.gainState
+        let sharedGain = self.sharedGain
         var newProcID: AudioDeviceIOProcID?
 
         let createStatus = AudioDeviceCreateIOProcIDWithBlock(
@@ -134,7 +151,7 @@ final class ProcessTap {
         ) { _, inputData, _, outputData, _ in
             let input = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
             let output = UnsafeMutableAudioBufferListPointer(outputData)
-            TapRenderer.render(input: input, output: output, gainState: gainState)
+            TapRenderer.render(input: input, output: output, gain: sharedGain)
         }
         try throwIfFailed(createStatus, "Creating audio callback")
         ioProcID = newProcID

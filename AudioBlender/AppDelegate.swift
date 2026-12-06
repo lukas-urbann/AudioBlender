@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = MixerModel()
     private let popover = NSPopover()
     private var statusItem: NSStatusItem?
+    private var overridesWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpPopover()
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        model.checkCapturePermission()
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -74,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.performClose(nil)
 
         let menu = NSMenu()
+        menu.addItem(makeOverridesItem())
         menu.addItem(makeResetItem())
         menu.addItem(.separator())
         menu.addItem(makeLaunchAtLoginItem())
@@ -82,6 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let belowButton = NSPoint(x: 0, y: button.bounds.height + 4)
         menu.popUp(positioning: nil, at: belowButton, in: button)
+    }
+
+    private func makeOverridesItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Volume Overrides…", action: #selector(showOverridesWindow), keyEquivalent: "o")
+        item.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
+        item.target = self
+        return item
     }
 
     private func makeResetItem() -> NSMenuItem {
@@ -105,6 +115,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Menu actions
+
+    @objc private func showOverridesWindow() {
+        // A fresh window drops rows of apps that are back at 100 % since the last time.
+        if overridesWindow?.isVisible != true {
+            overridesWindow = makeOverridesWindow()
+        }
+        guard let window = overridesWindow else { return }
+
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeOverridesWindow() -> NSWindow {
+        let rootView = OverridesView().environmentObject(model)
+        let hostingController = NSHostingController(rootView: rootView)
+        hostingController.sizingOptions = .preferredContentSize
+
+        let window = NSWindow(contentViewController: hostingController)
+        window.title = "Volume Overrides"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        return window
+    }
 
     @objc private func resetAllVolumes() {
         model.resetAllVolumes()

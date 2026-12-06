@@ -27,7 +27,9 @@ struct MixerView: View {
                 appList
             }
 
-            if let error = model.lastError {
+            if model.isCaptureDenied {
+                permissionSection
+            } else if let error = model.lastError {
                 errorSection(error)
             }
         }
@@ -70,6 +72,21 @@ struct MixerView: View {
         }
     }
 
+    private var permissionSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+
+            Text("AudioBlender needs permission to change app volumes. Allow it under Screen & System Audio Recording.")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button("Open Privacy & Security", action: model.openPrivacySettings)
+                .font(.caption)
+                .buttonStyle(.link)
+        }
+    }
+
     private func errorSection(_ error: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Divider()
@@ -77,10 +94,6 @@ struct MixerView: View {
             Text(error)
                 .font(.caption)
                 .foregroundStyle(.red)
-
-            Button("Open Privacy & Security", action: model.openPrivacySettings)
-                .font(.caption)
-                .buttonStyle(.link)
         }
     }
 }

@@ -21,7 +21,7 @@ enum TapRenderer {
     static func render(
         input: UnsafeMutableAudioBufferListPointer,
         output: UnsafeMutableAudioBufferListPointer,
-        gainState: UnsafeMutablePointer<Float>
+        gain sharedGain: SharedGain
     ) {
         fillWithSilence(output)
 
@@ -38,8 +38,7 @@ enum TapRenderer {
         guard frameCount > 0 else { return }
 
         // Ramp from the current gain to the target gain over this buffer to avoid clicks.
-        let targetGain = gainState[0]
-        let startGain = gainState[1]
+        let (startGain, targetGain) = sharedGain.nextRamp()
         let gainStep = (targetGain - startGain) / Float(frameCount)
 
         for frame in 0..<frameCount {
@@ -55,8 +54,6 @@ enum TapRenderer {
                 targetLeft.write(mono, at: frame)
             }
         }
-
-        gainState[1] = targetGain
     }
 
     // MARK: - Helpers
