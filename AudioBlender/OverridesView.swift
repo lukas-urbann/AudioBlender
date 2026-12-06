@@ -4,8 +4,11 @@ import SwiftUI
 struct OverridesView: View {
     @EnvironmentObject private var model: MixerModel
 
+    // Rows stay until the window is reopened, so unmuting or resetting an app doesn't remove it.
+    @State private var listedAppIDs: Set<String> = []
+
     var body: some View {
-        let apps = model.overriddenApps
+        let apps = model.apps(withIDs: listedAppIDs.union(model.overriddenAppIDs))
 
         VStack(alignment: .leading, spacing: MixerLayout.spacing) {
             if apps.isEmpty {
@@ -19,6 +22,12 @@ struct OverridesView: View {
         .padding(MixerLayout.padding)
         .frame(width: MixerLayout.width, alignment: .topLeading)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            listedAppIDs = model.overriddenAppIDs
+        }
+        .onChange(of: model.overriddenAppIDs) { _, newAppIDs in
+            listedAppIDs.formUnion(newAppIDs)
+        }
     }
 
     private var emptyState: some View {

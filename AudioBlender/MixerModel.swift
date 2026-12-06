@@ -118,13 +118,17 @@ final class MixerModel: ObservableObject {
     }
 
     // Apps with a saved volume below 100 % or muted, including apps that are not running.
-    var overriddenApps: [AudioApp] {
+    var overriddenAppIDs: Set<String> {
         let loweredAppIDs = sliderValues.filter { $0.value < fullVolumeThreshold }.keys
-        let appIDs = mutedAppIDs.union(loweredAppIDs)
-        return appIDs.map(makeOverriddenApp).sorted(by: isOrderedByName)
+        return mutedAppIDs.union(loweredAppIDs)
     }
 
-    private func makeOverriddenApp(_ appID: String) -> AudioApp {
+    func apps(withIDs appIDs: Set<String>) -> [AudioApp] {
+        appIDs.map(makeApp).sorted(by: isOrderedByName)
+    }
+
+    // Running apps come from the live list, others are looked up by bundle ID.
+    private func makeApp(_ appID: String) -> AudioApp {
         if let runningApp = allApps[appID] {
             return runningApp
         }
@@ -207,7 +211,7 @@ final class MixerModel: ObservableObject {
             let app = appResolver.resolve(processID: processID, bundleID: processObject.processBundleID())
             liveProcessIDs.insert(processID)
 
-            if app.isSystemComponent {
+            if app.isBackgroundProcess {
                 continue
             }
             resolvedApps[app.id] = app

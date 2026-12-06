@@ -117,8 +117,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Menu actions
 
     @objc private func showOverridesWindow() {
-        let window = overridesWindow ?? makeOverridesWindow()
-        overridesWindow = window
+        // A fresh window drops rows of apps that are back at 100 % since the last time.
+        if overridesWindow?.isVisible != true {
+            overridesWindow = makeOverridesWindow()
+        }
+        guard let window = overridesWindow else { return }
 
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
