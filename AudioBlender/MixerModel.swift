@@ -25,6 +25,7 @@ final class MixerModel: ObservableObject {
     @Published private(set) var sliderValues: [String: Float] = [:]
     @Published private(set) var mutedAppIDs: Set<String> = []
     @Published private(set) var lastError: String?
+    @Published private(set) var isCaptureDenied = false
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
         didSet {
             // Keep the menu checkmark truthful when macOS refuses the change.
@@ -35,6 +36,7 @@ final class MixerModel: ObservableObject {
     }
 
     private let stoppedAppVisibleSeconds: TimeInterval = 4
+    private let fullVolumeThreshold: Float = 0.999
     private let ownProcessID = ProcessInfo.processInfo.processIdentifier
     private let appResolver = AudioAppResolver()
     private let settings = MixerSettings()
@@ -88,6 +90,13 @@ final class MixerModel: ObservableObject {
         updateTaps()
     }
 
+    func resetVolume(for appID: String) {
+        sliderValues[appID] = nil
+        mutedAppIDs.remove(appID)
+        saveSettings()
+        updateTaps()
+    }
+
     func resetAllVolumes() {
         sliderValues = [:]
         mutedAppIDs = []
@@ -99,6 +108,35 @@ final class MixerModel: ObservableObject {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") else { return }
 
         NSWorkspace.shared.open(url)
+    }
+
+    func checkCapturePermission() {
+        let isDenied = AudioCapturePermission.isDenied
+        if isCaptureDenied != isDenied {
+            isCaptureDenied = isDenied
+        }
+    }
+
+    // Apps with a saved volume below 100 % or muted, including apps that are not running.
+    var overriddenApps: [AudioApp] {
+        let loweredAppIDs = sliderValues.filter { $0.value < fullVolumeThreshold }.keys
+        let appIDs = mutedAppIDs.union(loweredAppIDs)
+        return appIDs.map(makeOverriddenApp).sorted(by: isOrderedByName)
+    }
+
+    private func makeOverriddenApp(_ appID: String) -> AudioApp {
+        if let runningApp = allApps[appID] {
+            return runningApp
+        }
+
+        let installedApp = appResolver.installedApp(bundleID: appID)
+        return AudioApp(
+            id: appID,
+            name: installedApp?.name ?? appID,
+            icon: installedApp?.icon,
+            processObjectIDs: [],
+            isPlaying: false
+        )
     }
 
     // MARK: - Observing
@@ -231,6 +269,7 @@ final class MixerModel: ObservableObject {
         let wantedGains = findAppsNeedingTap()
 
         removeUnneededTaps(wantedGains: wantedGains)
+        updateProcessesOfActiveTaps()
         updateGainOfActiveTaps(wantedGains: wantedGains)
 
         // Slider drags call this many times a second, so only query Core Audio when a tap is missing.
@@ -239,6 +278,10 @@ final class MixerModel: ObservableObject {
             lastError = nil
             return
         }
+
+        // A denied tap only delivers silence and would mute the app completely.
+        checkCapturePermission()
+        guard !isCaptureDenied else { return }
 
         guard let outputDevice = findOutputDevice() else { return }
 
@@ -265,7 +308,7 @@ final class MixerModel: ObservableObject {
 
         for appID in allApps.keys {
             let slider = isMuted(appID) ? 0 : sliderValue(for: appID)
-            if slider < 0.999 {
+            if slider < fullVolumeThreshold {
                 wantedGains[appID] = VolumeCurve.gain(forSlider: slider)
             }
         }
@@ -273,11 +316,27 @@ final class MixerModel: ObservableObject {
     }
 
     private func removeUnneededTaps(wantedGains: [String: Float]) {
-        for (appID, tap) in activeTaps {
-            let isStillWanted = wantedGains[appID] != nil
-            let hasSameProcesses = allApps[appID]?.processObjectIDs == tap.processObjectIDs
+        for (appID, tap) in activeTaps where wantedGains[appID] == nil {
+            tap.stop()
+            activeTaps[appID] = nil
+        }
+    }
 
-            if !isStillWanted || !hasSameProcesses {
+    // A new helper process (e.g. a browser tab) joins the running tap instead of rebuilding it,
+    // which would let the app play at full volume for a moment.
+    private func updateProcessesOfActiveTaps() {
+        for (appID, tap) in activeTaps {
+            guard let processObjectIDs = allApps[appID]?.processObjectIDs,
+                  processObjectIDs != tap.processObjectIDs
+            else { continue }
+
+            do {
+                try tap.updateProcesses(processObjectIDs)
+            } catch let error as CoreAudioError where error.isStaleObject {
+                // A process quit meanwhile; keep the current tap and try again on the next refresh.
+                continue
+            } catch {
+                NSLog("AudioBlender: rebuilding tap of %@ (%@)", appID, error.localizedDescription)
                 tap.stop()
                 activeTaps[appID] = nil
             }
