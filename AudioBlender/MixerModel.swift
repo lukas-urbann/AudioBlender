@@ -27,7 +27,10 @@ final class MixerModel: ObservableObject {
     @Published private(set) var lastError: String?
     @Published var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled {
         didSet {
-            applyLaunchAtLogin()
+            // Keep the menu checkmark truthful when macOS refuses the change.
+            if !applyLaunchAtLogin() {
+                launchAtLogin = oldValue
+            }
         }
     }
 
@@ -228,8 +231,11 @@ final class MixerModel: ObservableObject {
         let wantedGains = findAppsNeedingTap()
 
         removeUnneededTaps(wantedGains: wantedGains)
+        updateGainOfActiveTaps(wantedGains: wantedGains)
 
-        guard !wantedGains.isEmpty else {
+        // Slider drags call this many times a second, so only query Core Audio when a tap is missing.
+        let appsWithoutTap = wantedGains.filter { activeTaps[$0.key] == nil }
+        guard !appsWithoutTap.isEmpty else {
             lastError = nil
             return
         }
@@ -239,8 +245,8 @@ final class MixerModel: ObservableObject {
         let liveProcessObjects = Set((try? AudioObjectID.audioProcessObjects()) ?? [])
         var allTapsRunning = true
 
-        for (appID, gain) in wantedGains {
-            let isRunning = createOrUpdateTap(
+        for (appID, gain) in appsWithoutTap {
+            let isRunning = startTap(
                 appID: appID,
                 gain: gain,
                 outputDevice: outputDevice,
@@ -278,18 +284,21 @@ final class MixerModel: ObservableObject {
         }
     }
 
+    private func updateGainOfActiveTaps(wantedGains: [String: Float]) {
+        for (appID, tap) in activeTaps {
+            if let gain = wantedGains[appID] {
+                tap.gain = gain
+            }
+        }
+    }
+
     // Returns false when the tap could not be started (it is retried on the next refresh).
-    private func createOrUpdateTap(
+    private func startTap(
         appID: String,
         gain: Float,
         outputDevice: AudioDeviceID,
         liveProcessObjects: Set<AudioObjectID>
     ) -> Bool {
-        if let existingTap = activeTaps[appID] {
-            existingTap.gain = gain
-            return true
-        }
-
         guard let app = allApps[appID] else { return true }
 
         // Processes can quit between refreshes; tapping a dead one fails the whole tap.
@@ -332,24 +341,26 @@ final class MixerModel: ObservableObject {
         settings.save(sliderValues: sliderValues, mutedAppIDs: mutedAppIDs)
     }
 
-    private func applyLaunchAtLogin() {
+    private func applyLaunchAtLogin() -> Bool {
         do {
             if launchAtLogin {
                 try SMAppService.mainApp.register()
             } else {
                 try SMAppService.mainApp.unregister()
             }
+            return true
         } catch {
             report(error)
+            return false
         }
     }
 
     private func report(_ error: Error) {
         let message = error.localizedDescription
-        if lastError != message {
-            lastError = message
-        }
+        guard lastError != message else { return }
 
+        // Failed taps are retried every second, so log each message only once.
+        lastError = message
         NSLog("AudioBlender: %@", message)
     }
 }

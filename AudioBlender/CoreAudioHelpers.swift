@@ -12,22 +12,29 @@ struct CoreAudioError: LocalizedError {
     }
 
     var errorDescription: String? {
-        "\(operation) failed (OSStatus \(status) \(fourCharacterCode))"
+        let code = UInt32(bitPattern: status).fourCharacterCode.map { " '\($0)'" } ?? ""
+        return "\(operation) failed (OSStatus \(status)\(code))"
     }
+}
 
-    private var fourCharacterCode: String {
-        let code = UInt32(bitPattern: status)
+extension UInt32 {
+    // Core Audio packs four ASCII characters into many of its numbers, e.g. 'dOut' or '!obj'.
+    var fourCharacterCode: String? {
         let bytes: [UInt8] = [
-            UInt8((code >> 24) & 0xFF),
-            UInt8((code >> 16) & 0xFF),
-            UInt8((code >> 8) & 0xFF),
-            UInt8(code & 0xFF),
+            UInt8((self >> 24) & 0xFF),
+            UInt8((self >> 16) & 0xFF),
+            UInt8((self >> 8) & 0xFF),
+            UInt8(self & 0xFF),
         ]
 
-        guard bytes.allSatisfy({ $0 >= 32 && $0 < 127 }) else { return "" }
+        guard bytes.allSatisfy({ $0 >= 32 && $0 < 127 }) else { return nil }
 
-        let text = String(decoding: bytes, as: UTF8.self)
-        return "'\(text)'"
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    // Readable name of a property selector for error messages.
+    var selectorName: String {
+        fourCharacterCode.map { "'\($0)'" } ?? String(self)
     }
 }
 
@@ -64,7 +71,7 @@ extension AudioObjectID {
         let status = withUnsafeMutableBytes(of: &value) { bytes in
             AudioObjectGetPropertyData(self, &address, 0, nil, &size, bytes.baseAddress!)
         }
-        try throwIfFailed(status, "Reading property \(selector)")
+        try throwIfFailed(status, "Reading property \(selector.selectorName)")
 
         return value
     }
@@ -77,10 +84,10 @@ extension AudioObjectID {
         let status = withUnsafeMutablePointer(to: &value) { pointer in
             AudioObjectGetPropertyData(self, &address, 0, nil, &size, pointer)
         }
-        try throwIfFailed(status, "Reading string \(selector)")
+        try throwIfFailed(status, "Reading string \(selector.selectorName)")
 
         guard let value else {
-            throw CoreAudioError(status: -1, operation: "Reading empty string \(selector)")
+            throw CoreAudioError(status: -1, operation: "Reading empty string \(selector.selectorName)")
         }
 
         // Core Audio hands us a retained CFString, so we take ownership of it.
@@ -92,7 +99,7 @@ extension AudioObjectID {
         var size: UInt32 = 0
 
         let sizeStatus = AudioObjectGetPropertyDataSize(self, &address, 0, nil, &size)
-        try throwIfFailed(sizeStatus, "Reading list size \(selector)")
+        try throwIfFailed(sizeStatus, "Reading list size \(selector.selectorName)")
 
         let stride = MemoryLayout<AudioObjectID>.stride
         let capacity = Int(size) / stride
@@ -100,7 +107,7 @@ extension AudioObjectID {
 
         var list = [AudioObjectID](repeating: .unknown, count: capacity)
         let dataStatus = AudioObjectGetPropertyData(self, &address, 0, nil, &size, &list)
-        try throwIfFailed(dataStatus, "Reading list \(selector)")
+        try throwIfFailed(dataStatus, "Reading list \(selector.selectorName)")
 
         let actualCount = Int(size) / stride
         return Array(list.prefix(actualCount))
